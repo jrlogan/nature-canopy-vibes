@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0a1514">
+  <title>The Clearing · Nature Canopy Vibes</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #0a1514; color: #f6f2dc; font: 16px system-ui, sans-serif; }
+    canvas { position: fixed; inset: 0; display: block; touch-action: none; cursor: grab; }
+    canvas:active { cursor: grabbing; }
+    main { position: fixed; z-index: 1; inset: auto auto max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); max-width: calc(100vw - 32px); padding: 18px 22px; border-radius: 18px; background: #081713ef; border: 1px solid #cbe3c24d; }
+    a { color: #b3d69e; font-size: .85rem; }
+    h1 { margin: 5px 0 7px; font: normal clamp(1.8rem, 5vw, 2.5rem) Georgia, serif; }
+    p { margin: 0 0 12px; color: #d4dfce; font-size: .9rem; }
+    #status { margin: 12px 0 0; max-width: 34ch; }
+    #status:empty { display: none; }
+    button { font: inherit; border: 1px solid #9cba8e; border-radius: 100px; color: inherit; background: #203629; padding: 8px 14px; cursor: pointer; margin: 0 4px 4px 0; }
+    #place { border: 0; padding: 0; margin: 8px 0; max-width: min(390px, 100%); }
+    #place legend { margin-bottom: 5px; }
+    #place button[aria-pressed="true"] { color: #17251b; background: #d4ebaf; }
+    #place button[aria-pressed="true"]::before { content: '✓ '; }
+    .time { display: flex; align-items: center; gap: 8px; margin: 8px 0 10px; }
+    .time input { width: min(36vw, 160px); accent-color: #d4ebaf; }
+    output { font-variant-numeric: tabular-nums; }
+    .observer { display: flex; flex-wrap: wrap; gap: 6px 12px; margin-top: 8px; }
+    .observer select, .observer input { font: inherit; color-scheme: dark; }
+    main { max-height: calc(100dvh - 32px); overflow: auto; }
+    summary { cursor: pointer; padding: 8px 0; color: #d4ebaf; }
+    main.podium-view > :not(#view-podium) { display:none; }
+    main.podium-view { padding:6px 9px; }
+    #enter { background: #d4ebaf; color: #142416; }
+    button:focus-visible, a:focus-visible, canvas:focus-visible { outline: 2px solid #fff; outline-offset: -2px; }
+  </style>
+  <script src="vendor/astronomy.browser.min.js" defer></script>
+  <script src="stars.js" defer></script>
+  <script type="module" src="vr.js"></script>
+</head>
+<body>
+  <main>
+    <a href="./">Nature Canopy Vibes</a>
+    <h1>The Clearing</h1>
+    <p id="look">Drag or use the arrow keys to look around. On the podium, click a place name or drag around the time dial.</p>
+    <button id="enter" hidden>Enter VR</button>
+    <button id="view-podium">Look at podium</button>
+    <fieldset id="place"><legend>Choose a place</legend></fieldset>
+    <div class="observer">
+      <label>Date <input id="sky-date" type="date" min="1700-01-01" max="2200-12-31" required></label>
+    </div>
+    <div class="time">
+      <label for="solar-time">Solar time</label>
+      <input id="solar-time" type="range" min="0" max="1439" value="1008" disabled>
+      <output id="time-readout" for="solar-time">16:48</output>
+    </div>
+    <div id="presets" aria-label="Time presets" role="group">
+      <button data-preset="Dawn" disabled>Dawn</button>
+      <button data-preset="Noon" disabled>Noon</button>
+      <button data-preset="Dusk" disabled>Dusk</button>
+      <button data-preset="Midnight" disabled>Midnight</button>
+    </div>
+    <button id="live" disabled>Live now</button>
+    <button id="sound" disabled aria-pressed="false">Sound off</button>
+    <button id="cycle" disabled>Hold sky</button>
+    <details><summary>Forest conditions</summary>
+      <div class="observer"><label>Season <select id="season"></select></label>
+      <label>Weather <select id="weather"></select></label>
+      <label>Wind <select id="wind"></select></label></div>
+    </details>
+    <p id="status" role="status">Loading the clearing…</p>
+  </main>
+</body>
+</html>

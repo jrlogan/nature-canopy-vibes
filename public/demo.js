@@ -47,7 +47,8 @@
   bar.setAttribute('aria-label', 'Scene demo');
   bar.innerHTML = '<button type="button" id="demo-place">Another place</button>'
     + '<button type="button" id="demo-controls" aria-controls="ncv-panel" aria-expanded="false">Controls</button>'
-    + '<button type="button" id="demo-share">Share scene</button>';
+    + '<button type="button" id="demo-share">Share scene</button>'
+    + '<button type="button" id="demo-vr">Open in VR</button>';
   document.body.appendChild(bar);
   let fadeTimer;
   function announce(text) {
@@ -56,6 +57,25 @@
     clearTimeout(fadeTimer);
     fadeTimer = setTimeout(() => caption.classList.add('faded'), 5500);
   }
+  document.getElementById('demo-vr').onclick = () => {
+    const date = NCV_PLANETARIUM.time();
+    if (date.getUTCFullYear() < 1700 || date.getUTCFullYear() > 2200) {
+      announce('Choose a date between 1700 and 2200 for the VR sky.');
+      return;
+    }
+    const observer = window.NCV_CAPE?.observer();
+    const url = new URL('vr.html', location.href);
+    url.search = new URLSearchParams({
+      lat: observer?.lat ?? env.liveLocationLat,
+      lon: observer?.lon ?? env.liveLocationLon,
+      place: observer ? 'Titusville, FL' : env.liveLocationName,
+      instant: date.toISOString(),
+      season: ({ spring: 'Spring', summer: 'Summer', fall: 'Autumn', winter: 'Winter' })[env.season] || 'Calendar',
+      weather: ['rain', 'storm'].includes(env.currentWeather) ? 'Rain' : env.cloudCover > .5 ? 'Cloudy' : 'Clear',
+      wind: env.windSpeed < .12 ? 'Calm' : env.windSpeed > .55 ? 'Breezy' : 'Gentle',
+    });
+    location.assign(url);
+  };
   let lastPlace;
   window.addEventListener('ncv:state', ({ detail }) => {
     if (lastPlace !== detail.liveLocationName) {

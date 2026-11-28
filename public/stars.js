@@ -140,7 +140,7 @@ class StarField {
   // ----------------------------------------------------------
   // Raw catalog: [ra_deg, dec_deg, mag, r, g, b, name]
   // ----------------------------------------------------------
-  _rawCatalog() {
+  static rawCatalog() {
     // Spectral colours: O/B=blue-white, A=white, F=warm-white,
     //                   G=yellow, K=orange, M=red-orange
     return [
@@ -286,7 +286,7 @@ class StarField {
 
   _buildStars() {
     const seen = new Set();
-    return this._rawCatalog()
+    return StarField.rawCatalog()
       .filter(([ra, dec, , , , , name]) => {
         const key = name || `${ra.toFixed(1)},${dec.toFixed(1)}`;
         if (seen.has(key)) return false;

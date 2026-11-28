@@ -1,0 +1,7 @@
+broadleaf.webp
+Generated with the built-in imagegen tool for Nature Canopy Vibes.
+The transparent source was packed into four padded tiles for the VR material.
+Seasonal color is applied at render time.
+
+Generation prompt
+Create a photorealistic grayscale texture atlas on transparent alpha: four individually isolated natural broadleaf specimens in a regular two-by-two grid. Top left a sugar maple, top right a white oak, bottom left an American beech, bottom right a red maple. Each whole leaf oriented straight up, petiole at bottom center of its quarter and tip at top center. Each fills its own square with a small empty margin. Pale silver-gray values to be tinted by a game engine. Realistic fine veins, gently mottled blade tissue, varied natural asymmetry and tiny imperfections, sharp botanical silhouettes. Orthographic diffuse transmitted lighting. No cast shadows, lettering, outlines, borders or background.

@@ -1,0 +1,140 @@
+import { Quaternion, Vector3 } from './vendor/three/three.module.min.js';
+
+// Synthesized woodland ambience. Its schedule uses audio time, independently
+// of the sky clock, so moving the dial never speeds the calls up.
+export function createClearingAudio(xr) {
+  let audio;
+  let enabled = false;
+  let nextCall = 0;
+  let wasAudible = false;
+  const forward = new Vector3();
+  const up = new Vector3();
+  const orientation = new Quaternion();
+  const position = new Vector3();
+
+  function build() {
+    const context = new AudioContext();
+    const master = context.createGain();
+    master.gain.value = 0;
+    master.connect(context.destination);
+
+    function sourceAt(x, y, z) {
+      const pan = context.createPanner();
+      pan.panningModel = 'HRTF';
+      pan.refDistance = 3;
+      pan.positionX.value = x;
+      pan.positionY.value = y;
+      pan.positionZ.value = z;
+      pan.connect(master);
+      return pan;
+    }
+
+    const rustle = context.createBufferSource();
+    const buffer = context.createBuffer(1, context.sampleRate * 2, context.sampleRate);
+    const samples = buffer.getChannelData(0);
+    for (let i = 0; i < samples.length; i++) samples[i] = Math.random() * 2 - 1;
+    rustle.buffer = buffer;
+    rustle.loop = true;
+    const filter = context.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.value = 720;
+    filter.Q.value = 0.65;
+    const breeze = context.createGain();
+    rustle.connect(filter).connect(breeze).connect(sourceAt(2.8, 6, -1));
+    rustle.start();
+
+    return { context, master, breeze, bird: sourceAt(-5, 5, -7), owl: sourceAt(8, 4, 9) };
+  }
+
+  async function toggle() {
+    if (enabled) {
+      enabled = false;
+      syncAudibility();
+      return;
+    }
+    audio ||= build();
+    await audio.context.resume();
+    if (audio.context.state !== 'running') throw new Error('The audio context is suspended.');
+    enabled = true;
+    syncAudibility();
+  }
+
+  function syncAudibility() {
+    if (!audio) return;
+    const { context, master } = audio;
+    const session = xr.getSession();
+    const audible = enabled && (session ? session.visibilityState === 'visible' : !document.hidden);
+    if (audible === wasAudible) return;
+    const now = context.currentTime;
+    master.gain.setTargetAtTime(audible ? 0.58 : 0, now, 0.05);
+    if (audible) nextCall = now + 2;
+    wasAudible = audible;
+  }
+
+  document.addEventListener('visibilitychange', syncAudibility);
+  xr.addEventListener('sessionstart', () => {
+    xr.getSession().addEventListener('visibilitychange', syncAudibility);
+    syncAudibility();
+  });
+  xr.addEventListener('sessionend', syncAudibility);
+
+  function update(camera, sunAltitude, wind, rain) {
+    if (!wasAudible) return;
+    const { context, breeze } = audio;
+    const now = context.currentTime;
+    const session = xr.getSession();
+    const pose = session && xr.getFrame()?.getViewerPose(xr.getReferenceSpace());
+    if (pose) {
+      position.copy(pose.transform.position);
+      orientation.copy(pose.transform.orientation);
+    } else if (!session) {
+      position.copy(camera.position);
+      orientation.copy(camera.quaternion);
+    }
+    forward.set(0, 0, -1).applyQuaternion(orientation);
+    up.set(0, 1, 0).applyQuaternion(orientation);
+    const listener = context.listener;
+    listener.positionX.value = position.x;
+    listener.positionY.value = position.y;
+    listener.positionZ.value = position.z;
+    listener.forwardX.value = forward.x;
+    listener.forwardY.value = forward.y;
+    listener.forwardZ.value = forward.z;
+    listener.upX.value = up.x;
+    listener.upY.value = up.y;
+    listener.upZ.value = up.z;
+    breeze.gain.value = wind * (0.044 + 0.016 * Math.sin(now * 0.6)) + (rain ? 0.09 : 0);
+
+    if (now >= nextCall) {
+      const owl = sunAltitude < -6;
+      call(owl, now);
+      nextCall = now + 17 + Math.random() * 14;
+    }
+  }
+
+  function call(owl, now) {
+    const { context, bird } = audio;
+    // Same owl and woodland-bird pitch patterns as the projection.
+    const notes = owl ? [[0, .26, 410], [.42, .28, 410], [.9, .65, 365]]
+      : [[0, .16, 2450], [.28, .2, 2920], [.64, .3, 2580]];
+    for (const [offset, duration, pitch] of notes) {
+      const start = now + offset;
+      const end = start + duration;
+      const oscillator = context.createOscillator();
+      const gain = context.createGain();
+      oscillator.type = owl ? 'triangle' : 'sine';
+      oscillator.frequency.setValueAtTime(pitch * .82, start);
+      oscillator.frequency.exponentialRampToValueAtTime(pitch * 1.15, start + duration * .35);
+      oscillator.frequency.exponentialRampToValueAtTime(pitch * .9, end);
+      gain.gain.setValueAtTime(.0001, start);
+      gain.gain.linearRampToValueAtTime(owl ? .24 : .12, start + duration * .2);
+      gain.gain.exponentialRampToValueAtTime(.0001, end);
+      oscillator.connect(gain).connect(owl ? audio.owl : bird);
+      oscillator.start(start);
+      oscillator.stop(end);
+      oscillator.onended = () => { oscillator.disconnect(); gain.disconnect(); };
+    }
+  }
+
+  return { toggle, update, get enabled() { return enabled; } };
+}

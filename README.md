@@ -360,3 +360,44 @@ These are useful for validating tree-structure work without location-mix noise.
 - Murmurations + migration geese: `public/murmuration.js`
 - On-screen control panel: `public/controls.js`
 - Phone remote UI: `public/remote.html`, `public/remote.js`
+
+## Quest VR prototype
+
+The Clearing lives at `vr.html`. It is a stationary woodland scene driven
+by Astronomy Engine and the projection's star catalog. The Sun, Moon, five
+naked-eye planets and catalog stars follow the selected place, date and time.
+The Moon's shading responds to the Sun, and celestial objects use illustrative
+display sizes. The dial shows local mean solar time, based on longitude.
+
+- In the 2D demo toolbar, **Open in VR** brings the selected observer and
+  instant into the clearing with the sky held. It maps the projection's wind,
+  season and weather to the closest VR settings.
+- Open **Forest conditions** in the headset or desktop panel to change season,
+  weather and wind independently of time. **Calendar** follows the selected
+  month and hemisphere. Rain, clouds and wind are illustrative local effects.
+  Look for a passing flock during daylight and for fireflies near the ground
+  on dry New Haven summer nights. These animations continue when the sky is held.
+  New Haven has a seasonal broadleaf canopy. Yellowstone has a taller evergreen
+  stand. On a clear afternoon, the moving canopy casts shadows over the ground
+  and rocks.
+- On Quest 3S, open the page over HTTPS in Quest Browser and select **Enter VR**.
+  Look down at the wooden podium. Point at a plaque under **Choose a place**
+  and pull the trigger to travel there. To turn the brass time hand, hold the
+  trigger near the rim or aim at it from a distance, then trace a circle.
+  One revolution advances 24 solar hours. Release to hold the sky.
+  Press either grip for date controls, time presets and forest settings.
+  Use **Live now** for the current sky or start the repeating three-minute
+  day cycle. Press either controller grip to hide or summon the panel.
+  With the panel hidden, aim at the Moon, a visible planet or a bright star
+  and pull the trigger. The label follows the object and gives its direction
+  relative to the clearing’s virtual north. Point at empty sky to clear it.
+- Select **Sound off** to enable directional leaf rustle and synthesized bird
+  or owl calls. Turning your head changes the direction you hear them from.
+- On desktop, run `npm start` and open `http://localhost:3000/vr.html`.
+  Drag to look around, or focus the scene and use the arrow keys. The desktop
+  panel has a button for each location under **Choose a place**, plus a date picker. Select **Look at
+  podium** to use the same dial and place plaques with a mouse. Click a sky
+  object to identify it.
+- The existing GitHub Pages workflow includes the prototype when it deploys
+  `public/`. Use the HTTPS Pages URL ending in `/vr.html` after deployment.
+  A plain HTTP LAN address can show the preview but cannot start immersive VR.

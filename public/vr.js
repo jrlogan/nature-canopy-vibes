@@ -1,0 +1,642 @@
+import * as THREE from './vendor/three/three.module.min.js';
+import { createPodium } from './vr-podium.js';
+import { createTimePanel, formatSolarTime } from './vr-time-panel.js';
+import { createAstronomy, localSolarClock, skyClock, solarPresets } from './vr-astronomy.js';
+import { createClearingAudio } from './vr-audio.js';
+
+import { buildLandscape, calendarSeason, choices, createWeather, createWildlife, groundHeight, leafSpray } from './vr-woodland.js';
+
+const status = document.querySelector('#status');
+const enter = document.querySelector('#enter');
+const cycle = document.querySelector('#cycle');
+const panel = document.querySelector('main');
+const timeSlider = document.querySelector('#solar-time');
+const readout = document.querySelector('#time-readout');
+const placePicker = document.querySelector('#place');
+const dateInput = document.querySelector('#sky-date');
+const liveButton = document.querySelector('#live');
+const soundButton = document.querySelector('#sound');
+const places = [
+  { name: 'New Haven', lat: 41.3083, lon: -72.9279 },
+  { name: 'Yellowstone', lat: 44.60, lon: -110.55 },
+  { name: 'Tromsø', lat: 69.65, lon: 18.96 },
+  { name: 'Queenstown', lat: -45.03, lon: 168.66 },
+];
+
+try {
+  startClearing();
+} catch (error) {
+  status.textContent = 'The clearing could not start. Reload the page and check that WebGL 2 is available.';
+  console.error(error);
+}
+
+function startClearing() {
+  const renderer = new THREE.WebGLRenderer({ antialias: true });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.autoUpdate = false;
+  renderer.xr.enabled = true;
+  renderer.xr.setReferenceSpaceType('local-floor');
+  renderer.xr.setFramebufferScaleFactor(0.9);
+  const canvas = renderer.domElement;
+  canvas.tabIndex = 0;
+  canvas.setAttribute('aria-label', 'Forest clearing. Use arrow keys to look around.');
+  document.body.prepend(canvas);
+
+  const scene = new THREE.Scene();
+  scene.fog = new THREE.FogExp2(0xa4bba6, 0.039);
+  const camera = new THREE.PerspectiveCamera(65, 1, 0.05, 160);
+  const hemisphere = new THREE.HemisphereLight(0xd5ecff, 0x65533a);
+  const sunlight = new THREE.DirectionalLight(0xffdfae);
+  sunlight.castShadow = true;
+  sunlight.shadow.mapSize.set(1024, 1024);
+  Object.assign(sunlight.shadow.camera, { left: -17, right: 17, top: 17, bottom: -17, near: 1, far: 95 });
+  sunlight.shadow.camera.updateProjectionMatrix();
+  sunlight.shadow.normalBias = 0.025;
+  scene.add(hemisphere, sunlight);
+  let shadowTime = -Infinity;
+
+  const sky = createSky(scene);
+  const astronomy = createAstronomy(scene, sky);
+  const audio = createClearingAudio(renderer.xr);
+  const forest = buildClearing(scene);
+  const weather = createWeather(scene, randomSequence(8843));
+  const wildlife = createWildlife(scene, randomSequence(419));
+  const settings = { season: 'Calendar', weather: 'Clear', wind: 'Gentle' };
+  const params = new URLSearchParams(location.search);
+  function changeSetting(key, value) {
+    settings[key] = value;
+    document.querySelector('#' + key).value = value;
+  }
+  for (const [key, values] of Object.entries(choices)) {
+    const select = document.querySelector('#' + key);
+    select.append(...values.map(value => new Option(value, value)));
+    if (values.includes(params.get(key))) settings[key] = params.get(key);
+    select.value = settings[key];
+    select.addEventListener('change', () => changeSetting(key, select.value));
+  }
+  const dayTop = new THREE.Color(0x5194c1);
+  const dayHorizon = new THREE.Color(0xc3dae0);
+  const nightTop = new THREE.Color(0x040818);
+  const nightHorizon = new THREE.Color(0x15253e);
+  const dusk = new THREE.Color(0xf79661);
+
+  let yaw = -0.35;
+  let pitch = 0.52;
+  let place = places[0];
+  const lat = Number(params.get('lat')), lon = Number(params.get('lon'));
+  if (params.get('lat')?.trim() && params.get('lon')?.trim() && Math.abs(lat) <= 90 && Math.abs(lon) <= 180) {
+    place = places.find(item => Math.abs(item.lat - lat) < .00001 && Math.abs(item.lon - lon) < .00001);
+    if (!place) {
+      const name = (params.get('place') || 'Projection location').slice(0, 50);
+      place = { lat, lon, name: places.some(item => item.name === name) ? name + ' (projection)' : name };
+      places.push(place);
+    }
+  }
+  const snapshot = new Date(params.get('instant') || '');
+  const validSnapshot = snapshot.getUTCFullYear() >= 1700 && snapshot.getUTCFullYear() <= 2200;
+  let { date, hour: solarTime } = localSolarClock(place, validSnapshot ? snapshot : new Date());
+  let previousTime;
+  let elapsed = 0;
+  let mode = validSnapshot ? 'hold' : 'live';
+  let presets = solarPresets(place, date);
+  let audioBusy = false;
+  let audioError = false;
+  const presetButtons = [...document.querySelectorAll('[data-preset]')];
+
+  function updateControls() {
+    dateInput.value = date;
+    for (const button of placePicker.querySelectorAll('button')) {
+      button.setAttribute('aria-pressed', String(button.value === place.name));
+    }
+    for (const button of presetButtons) button.disabled = presets[button.dataset.preset] === null;
+    liveButton.setAttribute('aria-pressed', String(mode === 'live'));
+    cycle.textContent = mode === 'hold' ? 'Resume cycle' : mode === 'live' ? 'Start cycle' : 'Hold sky';
+  }
+
+  function setDate(nextDate) {
+    if (date !== nextDate) {
+      date = nextDate;
+      presets = solarPresets(place, date);
+      updateControls();
+    }
+  }
+
+  function setTime(hour) {
+    if (hour === null || (mode === 'hold' && solarTime === hour)) return;
+    solarTime = hour;
+    mode = 'hold';
+    updateControls();
+  }
+
+  function selectPreset(name) { setTime(presets[name]); }
+
+  function setPlace(nextPlace) {
+    if (place === nextPlace) return;
+    place = nextPlace;
+    presets = solarPresets(place, date);
+    updateControls();
+  }
+
+  function goLive() {
+    mode = 'live';
+    updateControls();
+  }
+
+  function toggleCycle() {
+    if (mode === 'cycle') setTime(solarTime);
+    else {
+      mode = 'cycle';
+      updateControls();
+    }
+  }
+
+  async function toggleSound() {
+    if (audioBusy) return;
+    audioBusy = true;
+    audioError = false;
+    try {
+      await audio.toggle();
+      soundButton.textContent = audio.enabled ? 'Sound on' : 'Sound off';
+    } catch (error) {
+      audioError = true;
+      soundButton.textContent = 'Retry sound';
+      console.warn('Unable to start clearing audio', error);
+    } finally {
+      soundButton.setAttribute('aria-pressed', String(audio.enabled));
+      audioBusy = false;
+    }
+  }
+
+  const podium = createPodium(scene, places);
+  const timePanel = createTimePanel(scene, renderer.xr, {
+    setTime, selectPreset, toggleCycle, goLive, toggleSound, identify: astronomy.identify,
+    cycleSetting(key) {
+      const values = choices[key];
+      changeSetting(key, values[(values.indexOf(settings[key]) + 1) % values.length]);
+    },
+    places, selectPlace: setPlace, podium,
+    shiftDate: direction => {
+      const shifted = new Date(Date.parse(date + 'T00:00:00Z') + direction * 86400000).toISOString().slice(0, 10);
+      if (shifted < dateInput.min || shifted > dateInput.max) return;
+      mode = 'hold';
+      setDate(shifted);
+    },
+  });
+
+  function draw(time) {
+    const dt = previousTime === undefined ? 0 : THREE.MathUtils.clamp((time - previousTime) / 1000, 0, 0.1);
+    previousTime = time;
+    elapsed += dt;
+    if (mode === 'live') {
+      const local = localSolarClock(place, new Date());
+      setDate(local.date);
+      solarTime = local.hour;
+    } else if (mode === 'cycle') {
+      solarTime = (solarTime + dt * 24 / 180) % 24;
+    }
+
+    podium.update(solarTime, place.name);
+    if (renderer.xr.isPresenting) timePanel.update({
+      hour: solarTime, mode, place: place.name, date, presets, settings, sound: audio.enabled, audioError,
+    });
+    const minute = Math.floor(solarTime * 60 + 1e-8) % 1440;
+    if (!panel.hidden && timeSlider.valueAsNumber !== minute) timeSlider.valueAsNumber = minute;
+    if (!panel.hidden && readout.value !== formatSolarTime(minute)) readout.value = formatSolarTime(minute);
+    const sunAltitude = astronomy.update(place, skyClock(place, date, solarTime));
+    const light = THREE.MathUtils.smoothstep(sunAltitude, -10, 12);
+    const glow = (1 - THREE.MathUtils.smoothstep(Math.abs(sunAltitude + 1), 0, 19)) * 0.75;
+
+    sky.top.value.copy(nightTop).lerp(dayTop, light);
+    sky.horizon.value.copy(nightHorizon).lerp(dayHorizon, light);
+    sky.dusk.value.copy(dusk);
+    sky.glow.value = glow;
+    sky.night.value = 1 - THREE.MathUtils.smoothstep(sunAltitude, -14, -4);
+    scene.fog.color.copy(sky.horizon.value).lerp(dusk, glow * 0.2);
+    hemisphere.intensity = 0.22 + light * 1.4;
+    sunlight.position.copy(sky.sun.value).multiplyScalar(50);
+    sunlight.intensity = THREE.MathUtils.smoothstep(sunAltitude, -2, 17) * 2;
+    const breeze = { Calm: 0, Gentle: .7, Breezy: 2 }[settings.wind];
+    const season = settings.season === 'Calendar' ? calendarSeason(date, place.lat) : settings.season;
+    const conifers = place.name === 'Yellowstone';
+    forest.update(season, breeze, elapsed, conifers);
+    weather(settings.weather, breeze, light, dt, elapsed);
+    const rain = settings.weather === 'Rain';
+    wildlife(elapsed, sunAltitude, season, place, rain);
+    const cloudy = settings.weather === 'Cloudy';
+    sunlight.intensity *= rain ? .22 : cloudy ? .70 : 1;
+    if (conifers) hemisphere.intensity *= .78;
+    if (sunlight.intensity > 0 && elapsed - shadowTime >= 1 / 12) {
+      renderer.shadowMap.needsUpdate = true;
+      shadowTime = elapsed;
+    }
+    scene.fog.density = rain ? .043 : cloudy ? .025 : .016;
+    if (rain) scene.fog.color.multiplyScalar(.62);
+
+    if (!renderer.xr.isPresenting) {
+      camera.position.set(0, 1.45, 0);
+      camera.rotation.set(pitch, yaw, 0, 'YXZ');
+    }
+    audio.update(camera, sunAltitude, breeze, rain);
+    renderer.render(scene, camera);
+  }
+
+  function resize() {
+    if (renderer.xr.isPresenting) return;
+    camera.aspect = innerWidth / innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(innerWidth, innerHeight);
+  }
+
+  let drag;
+  function look(dx, dy) {
+    yaw -= dx;
+    pitch = THREE.MathUtils.clamp(pitch + dy, -1.48, 1.55);
+  }
+
+  canvas.addEventListener('pointerdown', event => {
+    if (event.button !== 0 || !event.isPrimary) return;
+    canvas.setPointerCapture(event.pointerId);
+    canvas.focus({ preventScroll: true });
+    const desk = podium.pick(rayForPointer(event));
+    drag = { x: event.clientX, y: event.clientY, distance: 0, desk };
+    if (desk?.kind === 'place') setPlace(desk.place);
+    if (desk?.kind === 'dial') {
+      podium.grab(desk);
+      setTime(podium.hourAt(desk));
+    }
+  });
+  canvas.addEventListener('pointermove', event => {
+    if (!drag || !canvas.hasPointerCapture(event.pointerId)) return;
+    // Grab the scene and pull it down to look farther up.
+    if (drag.desk?.kind === 'dial') {
+      const hit = podium.pick(rayForPointer(event), true);
+      if (hit?.kind === 'dial') setTime(podium.hourAt(hit));
+    } else if (!drag.desk) look((event.clientX - drag.x) * 0.005, (event.clientY - drag.y) * 0.005);
+    drag.distance += Math.hypot(event.clientX - drag.x, event.clientY - drag.y);
+    drag.x = event.clientX;
+    drag.y = event.clientY;
+  });
+  const cursor = new THREE.Vector2();
+  const pointerRay = new THREE.Raycaster();
+  function rayForPointer(event) {
+    const bounds = canvas.getBoundingClientRect();
+    cursor.set(2 * (event.clientX - bounds.left) / bounds.width - 1, 1 - 2 * (event.clientY - bounds.top) / bounds.height);
+    pointerRay.setFromCamera(cursor, camera);
+    return pointerRay.ray;
+  }
+  canvas.addEventListener('pointerup', event => {
+    if (!drag || drag.distance > 5 || !canvas.hasPointerCapture(event.pointerId)) return;
+    const ray = rayForPointer(event);
+    const hit = podium.pick(ray);
+    if (!drag.desk && !hit) astronomy.identify(ray);
+  });
+  const viewPodium = document.querySelector('#view-podium');
+  viewPodium.addEventListener('click', () => {
+    const closeUp = panel.classList.toggle('podium-view');
+    viewPodium.textContent = closeUp ? 'Show controls' : 'Look at podium';
+    if (closeUp) {
+      yaw = 0;
+      pitch = -.53;
+      canvas.focus({preventScroll:true});
+    }
+  });
+  canvas.addEventListener('lostpointercapture', () => { drag = undefined; });
+  canvas.addEventListener('keydown', event => {
+    const arrows = { ArrowLeft: [-0.08, 0], ArrowRight: [0.08, 0], ArrowUp: [0, 0.08], ArrowDown: [0, -0.08] };
+    const direction = arrows[event.key];
+    if (!direction) return;
+    event.preventDefault();
+    look(...direction);
+  });
+
+  cycle.disabled = false;
+  cycle.addEventListener('click', toggleCycle);
+  liveButton.disabled = false;
+  liveButton.addEventListener('click', goLive);
+  soundButton.disabled = false;
+  soundButton.addEventListener('click', toggleSound);
+  timeSlider.disabled = false;
+  timeSlider.addEventListener('input', () => setTime(timeSlider.valueAsNumber / 60));
+  for (const location of places) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.value = button.textContent = location.name;
+    button.setAttribute('aria-label', location.name);
+    button.addEventListener('click', () => setPlace(location));
+    placePicker.append(button);
+  }
+  dateInput.addEventListener('change', () => {
+    if (!dateInput.validity.valid) {
+      dateInput.value = date;
+      return;
+    }
+    mode = 'hold';
+    setDate(dateInput.value);
+    updateControls();
+  });
+  for (const button of presetButtons) {
+    button.addEventListener('click', () => selectPreset(button.dataset.preset));
+  }
+  updateControls();
+  renderer.xr.addEventListener('sessionstart', () => { panel.hidden = true; });
+  renderer.xr.addEventListener('sessionend', () => {
+    panel.hidden = false;
+    podium.position(new THREE.Vector3(0,1.45,0),new THREE.Vector3(0,0,-1));
+    enter.disabled = false;
+    resize();
+  });
+
+  enter.addEventListener('click', async () => {
+    enter.disabled = true;
+    let session;
+    try {
+      session = await navigator.xr.requestSession('immersive-vr', { requiredFeatures: ['local-floor'] });
+      await renderer.xr.setSession(session);
+    } catch (error) {
+      if (session) await session.end().catch(() => {});
+      status.textContent = 'Could not enter VR. Try again from your headset browser.';
+      enter.disabled = false;
+      console.error(error);
+    }
+  });
+
+  window.addEventListener('resize', resize);
+  resize();
+  renderer.setAnimationLoop(draw);
+  status.textContent = '';
+
+  if (!window.isSecureContext) {
+    status.textContent = 'Use an HTTPS link in the headset browser for immersive VR.';
+  } else if (navigator.xr) {
+    navigator.xr.isSessionSupported('immersive-vr').then(supported => {
+      enter.hidden = !supported;
+      if (supported) status.textContent = 'Look down at the wooden podium. Select a place by name, or hold the trigger and move around the brass dial. Press either grip for more controls.';
+    }).catch(() => {
+      status.textContent = 'Immersive VR is unavailable in this browser session.';
+    });
+  }
+}
+
+function createSky(scene) {
+  const uniforms = {
+    sun: { value: new THREE.Vector3() },
+    top: { value: new THREE.Color() },
+    horizon: { value: new THREE.Color() },
+    dusk: { value: new THREE.Color() },
+    glow: { value: 0 },
+    night: { value: 0 },
+  };
+  const sky = new THREE.Mesh(
+    new THREE.SphereGeometry(120, 48, 24),
+    new THREE.ShaderMaterial({
+      side: THREE.BackSide,
+      depthWrite: false,
+      uniforms,
+      vertexShader: `
+        varying vec3 direction;
+        void main() {
+          direction = position;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform vec3 sun;
+        uniform vec3 top;
+        uniform vec3 horizon;
+        uniform vec3 dusk;
+        uniform float glow;
+        varying vec3 direction;
+        void main() {
+          vec3 dir = normalize(direction);
+          float height = max(dir.y, 0.0);
+          float facing = max(dot(sun, dir), 0.0);
+          vec3 color = mix(horizon, top, pow(height, 0.65));
+          color = mix(color, dusk, glow * pow(facing, 3.0) * exp(-height * 3.5));
+          color += vec3(1.0, 0.71, 0.37) * (0.14 * pow(facing, 95.0) + smoothstep(0.99988, 0.99993, facing)) * smoothstep(-0.1, 0.01, sun.y);
+          gl_FragColor = vec4(color, 1.0);
+          #include <colorspace_fragment>
+        }
+      `,
+    }),
+  );
+  sky.renderOrder = -1;
+  scene.add(sky);
+
+  return uniforms;
+}
+
+function randomSequence(seed) {
+  return () => {
+    seed = (Math.imul(1664525, seed) + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+}
+
+function buildClearing(scene) {
+  const random = randomSequence(1148);
+  const wood = new THREE.MeshLambertMaterial({ color: 0xffffff });
+  // Retain a small alpha mask for controller picks through the cutout cards.
+  const maskSize = 256;
+  let bladePixels;
+  const bladeMap = new THREE.TextureLoader().load(new URL('./textures/broadleaf.webp', import.meta.url).href, texture => {
+    const mask = document.createElement('canvas');
+    mask.width = mask.height = maskSize;
+    const context = mask.getContext('2d');
+    context.drawImage(texture.image, 0, 0, maskSize, maskSize);
+    bladePixels = context.getImageData(0, 0, maskSize, maskSize).data;
+  });
+  // The atlas is grayscale pigment density, tinted in linear space for each season.
+  bladeMap.anisotropy = 4;
+  const leaves = new THREE.MeshLambertMaterial({
+    map: bladeMap, alphaTest: .38, alphaToCoverage: true, side: THREE.DoubleSide, vertexColors: true,
+  });
+  const wind = { value: 0 };
+  const amplitude = { value: 0 };
+  // Bend neighbouring branches and their foliage in the same direction after
+  // applying the instance transforms. Distances here are scene metres.
+  const projectCanopy = THREE.ShaderChunk.project_vertex.replace(
+    'mvPosition = modelViewMatrix * mvPosition;',
+    `float phase = dot(mvPosition.xz, vec2(0.12, 0.07));
+     float gust = smoothstep(-0.45, 0.85, sin(windTime * 0.23 - phase));
+     float bend = smoothstep(0.5, 9.5, mvPosition.y - rootHeight);
+     float sway = 0.008 * sin(windTime * 0.39 - phase) + 0.036 * gust;
+     mvPosition.xz += vec2(1.0, 0.36) * (bend * breeze * sway);
+     mvPosition = modelViewMatrix * mvPosition;`,
+  );
+  leaves.defines = { LEAF_TIPS: 1 };
+  for (const material of [wood, leaves]) {
+    material.onBeforeCompile = shader => {
+      shader.uniforms.windTime = wind;
+      shader.uniforms.breeze = amplitude;
+      shader.vertexShader = `uniform float breeze, windTime;
+        attribute float rootHeight;
+        #ifdef LEAF_TIPS
+          attribute vec4 leafHinge;
+          attribute vec2 leafTile;
+        #endif
+      ` + shader.vertexShader.replace('#include <project_vertex>', projectCanopy);
+      if (material === leaves) {
+        shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', `
+          #if NUM_DIR_LIGHTS > 0
+            vec3 sunDir = directionalLights[0].direction;
+            float throughBlade = max(0.0, -dot(normal, sunDir));
+            float facingSun = smoothstep(-0.15, 0.92, dot(-normalize(vViewPosition), sunDir));
+            outgoingLight += diffuseColor.rgb * vec3(1.0, 0.74, 0.36)
+              * directionalLights[0].color * throughBlade * (0.18 + 0.65 * facingSun);
+          #endif
+          #include <opaque_fragment>
+        `);
+
+        shader.vertexShader = shader.vertexShader.replace('#include <uv_vertex>', `
+          #include <uv_vertex>
+          #ifdef USE_MAP
+            vMapUv = (vMapUv + leafTile) * 0.5;
+          #endif
+        `);
+        // Use the same hinge rotation for the surface normal and its blade,
+        // and for the cutout rendered into the shadow map.
+        const hinge = `
+          float bearing = leafHinge.w;
+          float patchPhase = dot(instanceMatrix[3].xz, vec2(0.19, 0.14));
+          float leafWave = sin(windTime * 1.12 - patchPhase + bearing * 0.81);
+          float gustEnvelope = 0.72 + 0.28 * sin(windTime * 0.31 - patchPhase);
+          float angle = min(breeze * 0.46, 0.58) * gustEnvelope * leafWave;
+          vec3 axis = vec3(-sin(bearing + 0.35), 0.0, cos(bearing + 0.35));
+        `;
+        shader.vertexShader = shader.vertexShader.replace('void main() {', 'void main() {' + hinge)
+          .replace('#include <beginnormal_vertex>', `
+            #include <beginnormal_vertex>
+            objectNormal = rotateBlade(objectNormal, axis, angle);
+          `)
+          .replace('#include <begin_vertex>', `
+            #include <begin_vertex>
+            transformed = leafHinge.xyz + rotateBlade(transformed - leafHinge.xyz, axis, angle);
+          `);
+        shader.vertexShader = `vec3 rotateBlade(vec3 v, vec3 axis, float angle) {
+          return v * cos(angle) + cross(axis, v) * sin(angle) + axis * dot(axis, v) * (1.0 - cos(angle));
+        }
+` + shader.vertexShader;
+      }
+    };
+  }
+  const { ground, lodgepoles } = buildLandscape(scene, randomSequence(4532));
+
+  const branches = [];
+  const crowns = [];
+  const branchRoots = [], crownRoots = [], tiles = [];
+  const bark = [0x574437, 0x46392e, 0x66513f, 0x493d31].map(value => new THREE.Color(value));
+  const foliage = [0x47663d, 0x69894a, 0x345739, 0x829850, 0x4d754d].map(value => new THREE.Color(value));
+  const pick = palette => palette[Math.floor(random() * palette.length)];
+  const vector = (x, y, z) => new THREE.Vector3(x, y, z);
+
+  for (let i = 0; i < 33; i++) {
+    const firstBranch = branches.length, firstCrown = crowns.length;
+    const angle = random() * Math.PI * 2;
+    const radius = i < 12 ? 5.2 + random() * 4 : 13 + random() * 24;
+    const x = Math.cos(angle) * radius;
+    const z = Math.sin(angle) * radius;
+    const height = 6.5 + random() * 5;
+    const thickness = 0.16 + random() * 0.20;
+    const base = vector(x, groundHeight(x,z) - .28, z);
+    const fork = vector(x * 0.93, height * 0.58, z * 0.93);
+    const top = vector(x * 0.86, height, z * 0.86);
+    const color = pick(bark);
+    branches.push([base, fork, thickness, color], [fork, top, thickness * 0.63, color]);
+    for (let j = 0; j < 5; j++) {
+      const reach = angle + Math.PI + (random() - 0.5) * 2.8;
+      const start = fork.clone().lerp(top, 0.08 + j * 0.17);
+      const length = 1.5 + random() * (i < 12 ? 3.6 : 2.5);
+      const joint = start.clone().add(vector(Math.cos(reach) * length * 0.55, 0.4, Math.sin(reach) * length * 0.55));
+      const tip = start.clone().add(vector(Math.cos(reach) * length, 1 + random(), Math.sin(reach) * length));
+      branches.push([start, joint, thickness * 0.39, color], [joint, tip, thickness * 0.19, color]);
+
+      for (let k = 0; k < 10; k++) {
+        const base = joint.clone().lerp(tip, random());
+        const turn = reach + (k % 2 ? 1 : -1) * (.45 + random() * .9);
+        const lift = -.18 + random() * .55;
+        const spread = .83 + random() * .34;
+        const size = (.65 + random() * .65) * spread;
+        const axis = vector(Math.cos(turn), lift, Math.sin(turn)).normalize();
+        const end = base.clone().addScaledVector(axis, size);
+        branches.push([base, end, .012 * size, color]);
+        // Set the up vector of the shoot consistently across all azimuths.
+        const rotation = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, -turn, Math.atan(lift), 'YXZ'));
+        crowns.push([base, size, pick(foliage), rotation]);
+        const species = i % 4;
+        tiles.push(species % 2, 1 - Math.floor(species / 2));
+      }
+    }
+    for (let j = firstBranch; j < branches.length; j++) branchRoots.push(base.y);
+    for (let j = firstCrown; j < crowns.length; j++) crownRoots.push(base.y);
+  }
+
+  const branchesMesh = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.53, 1, 1, 7), wood, branches.length);
+  const pose = new THREE.Object3D();
+  const up = vector(0, 1, 0);
+  branches.forEach(([start, end, thickness, color], index) => {
+    const delta = end.clone().sub(start);
+    pose.position.copy(start).lerp(end, 0.5);
+    pose.scale.set(thickness, delta.length() + 0.04, thickness);
+    pose.quaternion.setFromUnitVectors(up, delta.normalize());
+    pose.updateMatrix();
+    branchesMesh.setMatrixAt(index, pose.matrix);
+    branchesMesh.setColorAt(index, color);
+  });
+
+  const crownMesh = new THREE.InstancedMesh(leafSpray(random), leaves, crowns.length);
+  crowns.forEach(([position, size, color, rotation], index) => {
+    pose.position.copy(position);
+    pose.quaternion.copy(rotation);
+    pose.rotateX(.55 * Math.sin(index * 2.4));
+    pose.scale.setScalar(size);
+    pose.updateMatrix();
+    crownMesh.setMatrixAt(index, pose.matrix);
+    crownMesh.setColorAt(index, color);
+  });
+  branchesMesh.geometry.setAttribute('rootHeight', new THREE.InstancedBufferAttribute(new Float32Array(branchRoots), 1));
+  crownMesh.geometry.setAttribute('leafTile', new THREE.InstancedBufferAttribute(new Float32Array(tiles), 2));
+  crownMesh.geometry.setAttribute('rootHeight', new THREE.InstancedBufferAttribute(new Float32Array(crownRoots), 1));
+  for (const mesh of [branchesMesh, crownMesh]) {
+    mesh.castShadow = true;
+    const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: mesh.material.map, alphaTest: mesh.material.alphaTest });
+    depth.defines = { ...mesh.material.defines };
+    depth.onBeforeCompile = mesh.material.onBeforeCompile;
+    mesh.customDepthMaterial = depth;
+  }
+  crownMesh.receiveShadow = true;
+  crownMesh.userData.blocksSkyAt = hit => {
+    if (!bladePixels) return false;
+    const u = (tiles[2 * hit.instanceId] + hit.uv.x) * .5;
+    const v = (tiles[2 * hit.instanceId + 1] + hit.uv.y) * .5;
+    const x = Math.min(maskSize - 1, Math.floor(maskSize * u));
+    const y = Math.min(maskSize - 1, Math.floor(maskSize * (1 - v)));
+    return bladePixels[4 * (y * maskSize + x) + 3] >= leaves.alphaTest * 255;
+  };
+  scene.add(branchesMesh, crownMesh);
+  const palettes = {
+    Spring: [0xaccb71, 0x8ab553, 0xb1c968, 0x77994a, 0xa0bd67],
+    Summer: [0x47663d, 0x69894a, 0x345739, 0x829850, 0x4d754d],
+    Autumn: [0xc67128, 0xbb4430, 0xe5a53a, 0xb59a42, 0x93472b],
+  };
+  let currentSeason;
+  return {
+    update(season, breeze, elapsed, conifers) {
+      lodgepoles.visible = conifers;
+      branchesMesh.visible = !conifers;
+      crownMesh.visible = !conifers && season !== 'Winter';
+      const dt = elapsed - wind.value;
+      wind.value = elapsed;
+      amplitude.value = THREE.MathUtils.damp(amplitude.value, breeze, 1.2, dt);
+      if (Math.abs(amplitude.value - breeze) < 0.001) amplitude.value = breeze;
+      if (season === currentSeason) return;
+      currentSeason = season;
+      ground.material.color.set(season === 'Winter' ? 0xb9b4aa : season === 'Autumn' ? 0xd3b385 : 0xffffff);
+      if (season === 'Winter') return;
+      const palette = palettes[season].map(hex => new THREE.Color(hex));
+      crowns.forEach(([, , color], index) => crownMesh.setColorAt(index, palette[foliage.indexOf(color)]));
+      crownMesh.instanceColor.needsUpdate = true;
+    },
+  };
+}
