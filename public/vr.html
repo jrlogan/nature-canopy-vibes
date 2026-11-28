@@ -8,7 +8,8 @@
   <style>
     * { box-sizing: border-box; }
     body { margin: 0; background: #0a1514; color: #f6f2dc; font: 16px system-ui, sans-serif; }
-    canvas { position: fixed; inset: 0; display: block; touch-action: none; cursor: grab; }
+    body > canvas { position: fixed; inset: 0; display: block; touch-action: none; cursor: grab; }
+    #scope-view { display: block; width: min(100%, 185px); height: auto; margin: 8px auto; border-radius: 50%; touch-action: none; cursor: grab; }
     canvas:active { cursor: grabbing; }
     main { position: fixed; z-index: 1; inset: auto auto max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); max-width: calc(100vw - 32px); padding: 18px 22px; border-radius: 18px; background: #081713ef; border: 1px solid #cbe3c24d; }
     a { color: #b3d69e; font-size: .85rem; }
@@ -42,7 +43,8 @@
   </style>
   <script src="vendor/astronomy.browser.min.js" defer></script>
   <script src="stars.js?clearing=3" defer></script>
-  <script type="module" src="vr.js?clearing=4" onerror="window.clearingVR?.failed()"></script>
+  <script src="telescope-optics.js" defer></script>
+  <script type="module" src="vr.js?clearing=5" onerror="window.clearingVR?.failed()"></script>
 </head>
 <body>
   <header id="vr-entry" aria-label="Immersive VR">
@@ -75,6 +77,9 @@
     <button id="cycle" disabled>Hold sky</button>
     <div id="scene-controls"></div>
     <div id="sky-guide"><p id="bearing"></p><button id="mark-body">Mark in the sky</button>
+      <button id="aim-scope">Aim telescope</button>
+      <canvas id="scope-view" width="384" height="384" aria-label="Telescope eyepiece" tabindex="0"></canvas>
+      <p id="scope-caption"></p><p>Illustrative clear-sky view. Drag the eyepiece or use the arrow keys to aim.</p>
       <button id="visit-sky">Apollo 11 touchdown sky</button></div>
     <p id="status" role="status">Loading the clearing…</p>
   </main>

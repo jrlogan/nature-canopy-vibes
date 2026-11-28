@@ -1,7 +1,8 @@
 import * as THREE from './vendor/three/three.module.min.js';
+import { createTelescope } from './vr-telescope.js';
 import { createPodium } from './vr-podium.js?clearing=3';
-import { createTimePanel, formatSolarTime } from './vr-time-panel.js?clearing=4';
-import { createAstronomy, localSolarClock, skyClock, solarPresets } from './vr-astronomy.js?clearing=4';
+import { createTimePanel, formatSolarTime } from './vr-time-panel.js?clearing=5';
+import { createAstronomy, localSolarClock, skyClock, solarPresets } from './vr-astronomy.js?clearing=5';
 import { setupControls } from './vr-controls.js?clearing=4';
 import { createClearingAudio } from './vr-audio.js?clearing=3';
 
@@ -189,9 +190,30 @@ function startClearing() {
   markButton.addEventListener('click', markBody);
   visitButton.addEventListener('click', visitSky);
   const podium = createPodium(scene, places);
+  const lens = document.querySelector('#scope-view');
+  const scope = createTelescope(scene, astronomy, lens, document.querySelector('#scope-caption'));
+  const aimButton = document.querySelector('#aim-scope');
+  const aimScope = () => scope.aim(settings.target);
+  aimButton.addEventListener('click', aimScope);
+  let lensPointer;
+  lens.addEventListener('pointerdown', event => {
+    if (!event.isPrimary || event.button !== 0) return;
+    lens.setPointerCapture(event.pointerId);
+    lensPointer = { x:event.clientX, y:event.clientY };
+  });
+  lens.addEventListener('lostpointercapture', () => { lensPointer = undefined; });
+  lens.addEventListener('pointermove', event => {
+    if (!lensPointer || !lens.hasPointerCapture(event.pointerId)) return;
+    scope.turn((event.clientX-lensPointer.x)*.002, (lensPointer.y-event.clientY)*.002);
+    lensPointer = { x:event.clientX, y:event.clientY };
+  });
+  lens.addEventListener('keydown', event => {
+    const delta = {ArrowLeft:[-.004,0], ArrowRight:[.004,0], ArrowUp:[0,.004], ArrowDown:[0,-.004]}[event.key];
+    if (delta) { event.preventDefault(); scope.turn(...delta); }
+  });
   const timePanel = createTimePanel(scene, renderer.xr, {
     setTime, selectPreset, toggleCycle, goLive, toggleSound, identify: astronomy.identify,
-    stepSetting, visitSky, markBody,
+    stepSetting, visitSky, markBody, scope, aimScope,
     skyState: () => ({ latitude: place.lat, tool: settings.skyTool, weather: settings.weather }),
     setWeather: value => { if (settings.weather !== value) changeSetting('weather', value); },
     advanceTime(delta) {
@@ -246,11 +268,12 @@ function startClearing() {
     const sunAltitude = astronomy.update(place, skyClock(place, date, solarTime), settings);
     const guide = astronomy.guide(settings.target);
     if (bearing.textContent !== guide.caption) bearing.textContent = guide.caption;
-    markButton.disabled = !guide.visible;
+    markButton.disabled = aimButton.disabled = !guide.visible;
     if (renderer.xr.isPresenting) timePanel.update({
       hour: solarTime, mode, place: destination.name, date, presets, settings, sound: audio.enabled, audioError,
       guide, visitLabel: visitButton.textContent,
     });
+    scope.update(settings);
     const light = THREE.MathUtils.smoothstep(sunAltitude, -10, 12);
     const glow = (1 - THREE.MathUtils.smoothstep(Math.abs(sunAltitude + 1), 0, 19)) * 0.75;
 
@@ -307,7 +330,10 @@ function startClearing() {
     if (event.button !== 0 || !event.isPrimary) return;
     canvas.setPointerCapture(event.pointerId);
     canvas.focus({ preventScroll: true });
-    const desk = podium.pick(rayForPointer(event));
+    const ray = rayForPointer(event);
+    const deskHit = podium.pick(ray), scopeHit = scope.pick(ray);
+    const desk = scopeHit && scopeHit.distance < (deskHit?.distance ?? Infinity) ? scopeHit : deskHit;
+    if (desk?.kind === 'scope') scope.grab(ray.direction);
     drag = { x: event.clientX, y: event.clientY, distance: 0, desk };
     if (desk?.kind === 'controls') {
       panel.classList.remove('podium-view');
@@ -323,7 +349,8 @@ function startClearing() {
   canvas.addEventListener('pointermove', event => {
     if (!drag || !canvas.hasPointerCapture(event.pointerId)) return;
     // Grab the scene and pull it down to look farther up.
-    if (drag.desk?.kind === 'dial') {
+    if (drag.desk?.kind === 'scope') scope.drag(rayForPointer(event).direction);
+    else if (drag.desk?.kind === 'dial') {
       const hit = podium.pick(rayForPointer(event), true);
       if (hit?.kind === 'dial') setTime(podium.hourAt(hit));
     } else if (!drag.desk) look((event.clientX - drag.x) * 0.005, (event.clientY - drag.y) * 0.005);
@@ -396,7 +423,9 @@ function startClearing() {
   renderer.xr.addEventListener('sessionstart', () => { panel.hidden = true; });
   renderer.xr.addEventListener('sessionend', () => {
     panel.hidden = false;
-    podium.position(new THREE.Vector3(0,1.45,0),new THREE.Vector3(0,0,-1));
+    const head = new THREE.Vector3(0,1.45,0), forward = new THREE.Vector3(0,0,-1);
+    podium.position(head, forward);
+    scope.position(head, forward);
     resize();
   });
 

@@ -68,29 +68,13 @@
     const p = window.NCV_PLANETARIUM.body(name), view = $('telescope-view');
     view.hidden = false;
     $('telescope-title').textContent = name + ' · illustrative telescope';
-    const canvas = $('telescope-canvas'), ctx = canvas.getContext('2d'), n = 300, r = name === 'Saturn' ? 62 : 105;
+    const canvas = $('telescope-canvas'), ctx = canvas.getContext('2d'), n = 300;
     ctx.clearRect(0, 0, n, n); ctx.fillStyle = '#02060b'; ctx.fillRect(0, 0, n, n);
     if (!['Moon', 'Mercury', 'Venus', 'Mars', 'Jupiter', 'Saturn'].includes(name)) {
       $('telescope-note').textContent = 'Choose the Moon or a planet using Previous / Next first.'; return;
     }
     if (!p.supported) { $('telescope-note').textContent = 'Date outside the supported 1700–2200 interval.'; return; }
-    const ring = () => { ctx.save(); ctx.translate(150, 150); ctx.rotate(-.3); ctx.scale(1, .34); ctx.strokeStyle = '#c5b797'; ctx.lineWidth = 24; ctx.beginPath(); ctx.arc(0, 0, 111, 0, Math.PI * 2); ctx.stroke(); ctx.strokeStyle = '#514d42'; ctx.lineWidth = 4; ctx.beginPath(); ctx.arc(0, 0, 112, 0, Math.PI * 2); ctx.stroke(); ctx.restore(); };
-    if (name === 'Saturn') ring();
-    const base = {Moon:[190,190,184], Mercury:[173,162,144], Venus:[239,222,171], Mars:[204,112,73], Jupiter:[218,190,150], Saturn:[222,202,157]}[name];
-    const pixels = ctx.getImageData(0, 0, n, n);
-    const zLight = 2 * p.illumination - 1, xLight = Math.sqrt(Math.max(0, 1 - zLight * zLight)) * (name === 'Moon' && p.phase > .5 ? -1 : 1);
-    for (let y = -r; y <= r; y++) for (let x = -r; x <= r; x++) {
-      const xx = x/r, yy = y/r, rr = xx*xx + yy*yy; if (rr > 1) continue;
-      const zz = Math.sqrt(1-rr), light = .035 + .965 * Math.pow(Math.max(0, xx*xLight + zz*zLight), .55);
-      let texture = .94;
-      if (name === 'Jupiter' || name === 'Saturn') texture = .82 + .14 * Math.sin(yy * 24 + Math.sin(xx * 8) * .3);
-      if (name === 'Moon' || name === 'Mercury' || name === 'Mars') texture = .78 + .18 * Math.sin(xx*13 + Math.sin(yy*9)) * Math.cos(yy*17);
-      const i = ((y+150)*n+x+150)*4;
-      for (let c=0;c<3;c++) pixels.data[i+c] = base[c]*light*texture;
-      pixels.data[i+3] = 255;
-    }
-    ctx.putImageData(pixels,0,0);
-    if (name === 'Saturn') { ctx.save(); ctx.beginPath(); ctx.rect(0,150,300,150); ctx.clip(); ring(); ctx.restore(); }
+    window.drawTelescopeBody(ctx, name, p.illumination, p.phase);
     $('telescope-note').textContent = `${p.visible ? 'Above' : 'Below'} your horizon. Phase follows the scene date. Surface patterns and ring orientation are artistic, not a photographic or exact telescopic prediction.`;
   }
   function init() {

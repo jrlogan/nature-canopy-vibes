@@ -10,7 +10,7 @@ export function formatSolarTime(minute) {
   return hours + ':' + String(minute % 60).padStart(2, '0');
 }
 
-export function createTimePanel(scene, xr, { setTime, selectPreset, toggleCycle, goLive, toggleSound, places, selectPlace, podium, shiftDate, stepSetting, visitSky, markBody, skyState, advanceTime, setWeather, identify }) {
+export function createTimePanel(scene, xr, { setTime, selectPreset, toggleCycle, goLive, toggleSound, places, selectPlace, podium, shiftDate, stepSetting, visitSky, markBody, scope, aimScope, skyState, advanceTime, setWeather, identify }) {
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
@@ -54,9 +54,10 @@ export function createTimePanel(scene, xr, { setTime, selectPreset, toggleCycle,
   const skyButtons = [...presetButtons, ...placeButtons, previousDay, nextDay, cycleButton, liveButton, soundButton];
   const soundSwitch = { ...cycleButton, y: 530, action: toggleSound };
   rows.Sound.push(soundSwitch);
-  const markButton = { ...cycleButton, y: 285, label: 'Mark in the sky', action: markBody };
+  const markButton = { ...liveButton, y: 285, label: 'Mark in the sky', action: markBody };
   const visitButton = { ...cycleButton, y: 470, action: visitSky };
-  rows.Explore.push(markButton, visitButton);
+  const aimButton = { ...soundButton, y:285, label:'Aim telescope', action() { if (aimScope()) togglePanel(); } };
+  rows.Explore.push(markButton, aimButton, visitButton);
   const close = { x: 538, y: 664, w: 192, h: 55, label: 'Close', action: togglePanel };
   function buttons() { return [...tabs, close, ...(page === 'Time' ? skyButtons : rows[page])]; }
 
@@ -71,6 +72,21 @@ export function createTimePanel(scene, xr, { setTime, selectPreset, toggleCycle,
   const forward = new THREE.Vector3();
   let dragOwner;
   let nearGrab = false;
+  let scopeGrab;
+  const gripVector = new THREE.Vector3();
+  function steerScope(sight) {
+    const frame = xr.getFrame(), space = xr.getReferenceSpace();
+    const viewer = frame?.getViewerPose(space);
+    if (!viewer) return;
+    if (scopeGrab.hand) {
+      const tip = frame.getJointPose(scopeGrab.hand.get('index-finger-tip'),space);
+      if (!tip) return;
+      gripVector.copy(tip.transform.position);
+    } else sight.at(scopeGrab.distance,gripVector);
+    gripVector.sub(viewer.transform.position).normalize();
+    if (scopeGrab.started) scope.drag(gripVector);
+    else { scope.grab(gripVector); scopeGrab.started = true; }
+  }
   let showOnNextFrame = false;
   let placePodium = false;
   let lastRender = '';
@@ -98,6 +114,7 @@ export function createTimePanel(scene, xr, { setTime, selectPreset, toggleCycle,
     if (forward.lengthSq() < 0.01) forward.set(0, 0, -1);
     if (placePodium) {
       podium.position(head, forward);
+      scope.position(head, forward);
       placePodium = false;
     }
     if (!showOnNextFrame) return;
@@ -165,6 +182,12 @@ export function createTimePanel(scene, xr, { setTime, selectPreset, toggleCycle,
     dragOwner = undefined;
     skyDrags.clear();
   }
+  function instrumentHit(ray) {
+    const desk = podium.touch(ray) || podium.pick(ray);
+    const barrel = scope.pick(ray);
+    return barrel && barrel.distance < (desk?.distance ?? Infinity) ? barrel : desk;
+  }
+
   const controllers = Array.from({ length: 2 }, (_, index) => {
     const controller = xr.getController(index);
     const line = new THREE.Line(lineGeometry, lineMaterial);
@@ -184,11 +207,9 @@ export function createTimePanel(scene, xr, { setTime, selectPreset, toggleCycle,
     let pressedDesk;
     let skyTap;
     function target() {
-      const sight = controllerRay(controller);
-      const desk = podium.touch(sight) || podium.pick(sight);
       const menu = panel.visible && aim(controller);
       if (menu) return {menu};
-      return {desk};
+      return {desk: instrumentHit(controllerRay(controller))};
     }
     controller.addEventListener('squeezestart', () => {
       pressedButton = pressedDesk = undefined;
@@ -223,7 +244,13 @@ export function createTimePanel(scene, xr, { setTime, selectPreset, toggleCycle,
       pressedDesk = desk;
       if (desk.kind === 'controls') togglePanel();
       if (desk.kind === 'place') selectPlace(desk.place);
+      if (desk.kind === 'scope') {
+        dragOwner = controller;
+        scopeGrab = { distance:desk.distance, hand:input?.hand, started:false };
+        return;
+      }
       if (desk.kind === 'dial' && !skyDrags.size) {
+        scopeGrab = false;
         dragOwner = controller;
         nearGrab = !!desk.near;
         podium.grab(desk);
@@ -301,10 +328,11 @@ export function createTimePanel(scene, xr, { setTime, selectPreset, toggleCycle,
         }
       } else moveSky(skyDrag, sight.direction);
       const dragging = dragOwner === controller;
-      const desk = dragging ? (nearGrab ? podium.touch(sight, true) : podium.pick(sight, true))
-        : podium.touch(sight) || podium.pick(sight);
+      const desk = dragging && !scopeGrab ? (nearGrab ? podium.touch(sight, true) : podium.pick(sight, true))
+        : instrumentHit(sight);
       line.scale.z = menu?.distance ?? Math.min(desk?.distance ?? Infinity, 1.8);
-      if (dragOwner === controller && desk?.kind === 'dial') setTime(podium.hourAt(desk));
+      if (dragging && scopeGrab) steerScope(sight);
+      else if (dragging && desk?.kind === 'dial') setTime(podium.hourAt(desk));
     }
     if (!panel.visible) return;
     const minute = Math.floor(hour * 60 + 1e-8) % 1440;
@@ -316,7 +344,7 @@ export function createTimePanel(scene, xr, { setTime, selectPreset, toggleCycle,
     for (const button of placeButtons) button.label = (button.place.name === place ? '✓  ' : '') + button.place.name;
     soundButton.label = audioError ? 'Retry sound' : sound ? 'Sound on' : 'Sound off';
     for (const button of presetButtons) button.disabled = presets[button.label] === null;
-    markButton.disabled = !guide.visible;
+    markButton.disabled = aimButton.disabled = !guide.visible;
     visitButton.label = visitLabel;
     soundSwitch.label = soundButton.label;
     for (const button of placeButtons) button.active = button.place.name === place;
@@ -354,6 +382,7 @@ function drawPanel(context, minute, date, buttons, page, settings, guide, pointe
 
   if (page === 'Explore') {
     text(guide.caption, width / 2, 236, 31);
+    text('Beside the podium · Hold the tube to aim', width / 2, 382, 24, '#b3d69e');
     text('Historical sky · 20 July 1969', width / 2, 432, 28, '#b3d69e');
     text(date + ' · ' + formatSolarTime(minute) + ' solar time', width / 2, 575, 26);
   }

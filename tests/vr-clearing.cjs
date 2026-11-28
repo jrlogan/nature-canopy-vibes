@@ -41,6 +41,18 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
     assert.equal(await page.locator('#sky-date').inputValue(), '1969-07-20');
     await page.locator('#visit-sky').click();
     assert.equal(await page.locator('#sky-date').inputValue(), '2026-06-21');
+    await page.goto(base + '/vr.html?instant=2026-10-18T00:00:00Z&target=Saturn');
+    await page.locator('summary').getByText('Explore').click();
+    await page.locator('#aim-scope').click();
+    await page.waitForFunction(() => document.querySelector('#scope-caption').textContent.startsWith('Tracking Saturn'));
+    const eyepiece = page.locator('#scope-view');
+    const tracked = await eyepiece.evaluate(canvas => canvas.toDataURL());
+    await eyepiece.press('ArrowRight');
+    await page.waitForFunction(() => !document.querySelector('#scope-caption').textContent.startsWith('Tracking'));
+    assert.notEqual(await eyepiece.evaluate(canvas => canvas.toDataURL()), tracked);
+    await page.locator('[data-preset=Noon]').click();
+    await page.waitForFunction(() => document.querySelector('#bearing').textContent.includes('below'));
+    assert(await page.locator('#aim-scope').isDisabled());
     assert.deepEqual(errors, []);
     console.log('Passed podium texture refresh, place selection, settings and historical time restoration.');
   } finally {

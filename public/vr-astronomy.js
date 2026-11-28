@@ -160,6 +160,9 @@ export function createAstronomy(scene, sky) {
   scene.add(figures, compass);
 
   const targets = bodies.map((name, index) => ({ name, position: objects[index].position, visible: false }));
+  const scopeBodies = targets.slice();
+  const scopeStars = catalog.map((row, index) => ({ position: new THREE.Vector3(), magnitude: row[2], index }));
+  let observationTime;
   const namedStars = [];
   catalog.forEach((row, index) => {
     if (row[6] && row[2] <= 2.5) {
@@ -246,6 +249,7 @@ export function createAstronomy(scene, sky) {
     const nextKey = place.name + ':' + Math.floor(instant.getTime() / 20000);
     if (key === nextKey) return sunAltitude;
     key = nextKey;
+    observationTime = instant;
     const observer = new Astronomy.Observer(place.lat, place.lon, 0);
     const sun = horizontal('Sun', instant, observer, sky.sun.value);
     sunAltitude = sun.altitude;
@@ -256,6 +260,7 @@ export function createAstronomy(scene, sky) {
       const star = Astronomy.RotateVector(rot, new Astronomy.Vector(x, y, z, at));
       positions.setXYZ(i, -star.y * 105, star.z * 105, -star.x * 105);
     });
+    for (const star of scopeStars) star.position.fromBufferAttribute(positions, star.index);
     positions.needsUpdate = true;
     figures.visible = settings.figures === 'On' && sunAltitude < -5;
     let count = 0;
@@ -297,5 +302,6 @@ export function createAstronomy(scene, sky) {
     selected = targets[bodies.indexOf(name)];
     trackLabel();
   }
-  return { update, identify, guide, mark };
+  function field() { return { key, instant: observationTime, bodies: scopeBodies, stars: scopeStars, sunAltitude }; }
+  return { update, identify, guide, mark, field };
 }
