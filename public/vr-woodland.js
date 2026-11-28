@@ -88,7 +88,8 @@ function pineSpray(random) {
     }
   }
   const map = new THREE.CanvasTexture(canvas);
-  map.anisotropy = 4;
+  map.minFilter = THREE.LinearMipmapLinearFilter;
+  map.anisotropy = 8;
   return map;
 }
 
@@ -180,6 +181,22 @@ export function buildLandscape(scene, random) {
   const needles = new THREE.MeshLambertMaterial({
     map: pineSpray(random), side: THREE.DoubleSide, alphaTest: .14, alphaToCoverage: true,
   });
+  needles.onBeforeCompile = shader => {
+    // A threshold turns a minified gap between needles into a whole flashing pixel.
+    // Keep the mip's average coverage once a pixel spans several needle strokes.
+    shader.fragmentShader = shader.fragmentShader.replace('#include <alphatest_fragment>', `
+      #ifdef ALPHA_TO_COVERAGE
+        vec2 texelSpan = fwidth(vMapUv) * vec2(textureSize(map, 0));
+        float fine = smoothstep(1.5, 6.0, max(texelSpan.x, texelSpan.y));
+        float feather = max(.025, fwidth(diffuseColor.a));
+        float nearCoverage = smoothstep(alphaTest - feather * .5, alphaTest + feather * .5, diffuseColor.a);
+        diffuseColor.a = mix(nearCoverage, diffuseColor.a, fine);
+        if (diffuseColor.a < .01) discard;
+      #else
+        #include <alphatest_fragment>
+      #endif
+    `);
+  };
   const distantPines = buildPines(scene, random, 140, false, needles);
   const lodgepoles = buildPines(scene, random, 52, true, needles);
   lodgepoles.visible = false;

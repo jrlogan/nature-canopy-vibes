@@ -1,11 +1,11 @@
 import * as THREE from './vendor/three/three.module.min.js';
 import { createPodium } from './vr-podium.js?clearing=3';
-import { createTimePanel, formatSolarTime } from './vr-time-panel.js?clearing=3';
-import { createAstronomy, localSolarClock, skyClock, solarPresets } from './vr-astronomy.js?clearing=3';
-import { setupControls } from './vr-controls.js';
+import { createTimePanel, formatSolarTime } from './vr-time-panel.js?clearing=4';
+import { createAstronomy, localSolarClock, skyClock, solarPresets } from './vr-astronomy.js?clearing=4';
+import { setupControls } from './vr-controls.js?clearing=4';
 import { createClearingAudio } from './vr-audio.js?clearing=3';
 
-import { buildLandscape, calendarSeason, createWeather, createWildlife, groundHeight, leafSpray } from './vr-woodland.js?clearing=3';
+import { buildLandscape, calendarSeason, createWeather, createWildlife, groundHeight, leafSpray } from './vr-woodland.js?clearing=4';
 
 const status = document.querySelector('#status');
 const cycle = document.querySelector('#cycle');

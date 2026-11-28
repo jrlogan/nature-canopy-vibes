@@ -1,6 +1,6 @@
 import * as THREE from './vendor/three/three.module.min.js';
 
-import { controls, sections, displayValue } from './vr-controls.js';
+import { controls, sections, displayValue } from './vr-controls.js?clearing=4';
 
 const width = 768;
 const height = 740;
@@ -113,13 +113,35 @@ export function createTimePanel(scene, xr, { setTime, selectPreset, toggleCycle,
     new THREE.Vector3(), new THREE.Vector3(0, 0, -1),
   ]);
   const lineMaterial = new THREE.LineBasicMaterial({ color: 0xd4ebaf, transparent: true, opacity: 0.65 });
-  let skyDrag;
+  const skyDrags = new Map();
+  // A two-tone reticle stays legible on pale selected tabs and dark buttons.
+  const pointerFace = document.createElement('canvas');
+  pointerFace.width = pointerFace.height = 96;
+  const ink = pointerFace.getContext('2d');
+  ink.beginPath();
+  ink.arc(48, 48, 31, 0, Math.PI * 2);
+  ink.strokeStyle = '#10201c';
+  ink.lineWidth = 16;
+  ink.stroke();
+  ink.strokeStyle = '#fff8d8';
+  ink.lineWidth = 7;
+  ink.stroke();
+  ink.beginPath();
+  ink.arc(48, 48, 6, 0, Math.PI * 2);
+  ink.fillStyle = '#fff8d8';
+  ink.fill();
+  ink.lineWidth = 2;
+  ink.strokeStyle = '#10201c';
+  ink.stroke();
+  const pointerGeometry = new THREE.PlaneGeometry(.038,.038);
+  const pointerMaterial = new THREE.MeshBasicMaterial({map:new THREE.CanvasTexture(pointerFace),
+    transparent:true, depthTest:false, depthWrite:false, fog:false, toneMapped:false});
+
   const handDirection = new THREE.Vector3();
   const cross = new THREE.Vector3();
   const projected = new THREE.Vector3();
-  function moveSky(controller, direction) {
-    const drag = skyDrag;
-    if (!drag || drag.owner !== controller) return;
+  function moveSky(drag, direction) {
+    if (!drag) return;
     // Leave small pointing tremors as taps, so stars can still be identified.
     if (!drag.moved && drag.start.angleTo(direction) < .045) return;
     drag.moved = true;
@@ -140,7 +162,8 @@ export function createTimePanel(scene, xr, { setTime, selectPreset, toggleCycle,
   function togglePanel() {
     showOnNextFrame = !panel.visible && !showOnNextFrame;
     panel.visible = false;
-    dragOwner = skyDrag = undefined;
+    dragOwner = undefined;
+    skyDrags.clear();
   }
   const controllers = Array.from({ length: 2 }, (_, index) => {
     const controller = xr.getController(index);
@@ -149,6 +172,12 @@ export function createTimePanel(scene, xr, { setTime, selectPreset, toggleCycle,
     controller.add(line);
     scene.add(controller);
 
+    const cursor = new THREE.Mesh(pointerGeometry, pointerMaterial);
+    cursor.name = 'Panel cursor';
+    cursor.renderOrder = panel.renderOrder + 1;
+    cursor.visible = false;
+    panel.add(cursor);
+    const pointer = { controller, line, cursor, hover: undefined };
     let input;
     controller.addEventListener('connected', event => { input = event.data; });
     let pressedButton;
@@ -168,7 +197,7 @@ export function createTimePanel(scene, xr, { setTime, selectPreset, toggleCycle,
     controller.addEventListener('selectstart', () => {
       pressedButton = pressedDesk = undefined;
       skyTap = false;
-      if (dragOwner || skyDrag) return;
+      if (dragOwner || skyDrags.has(controller)) return;
       const {menu,desk} = target();
       if (menu) {
         pressedButton = buttonAt(menu);
@@ -177,12 +206,16 @@ export function createTimePanel(scene, xr, { setTime, selectPreset, toggleCycle,
       if (!desk) {
         const direction = controllerRay(controller).direction;
         if (!panel.visible && !menu && direction.y > .08) {
-          const { latitude, tool, weather } = skyState();
+          const { latitude, tool: setting, weather } = skyState();
+          const left = input?.handedness === 'left';
+          const tool = setting === 'Split hands' ? (left ? 'Weather' : 'Time')
+            : setting === 'Swap hands' ? (left ? 'Time' : 'Weather') : setting;
+          if ([...skyDrags.values()].some(drag => drag.tool === tool)) return;
           const lat = THREE.MathUtils.degToRad(latitude);
           const pole = new THREE.Vector3(0, Math.sin(lat), -Math.cos(lat));
-          skyDrag = { owner: controller, hand: input?.hand, tool, pole, moved: false, start: direction.clone(),
+          skyDrags.set(controller, { hand: input?.hand, tool, pole, moved: false, start: direction.clone(),
             previous: direction.clone().projectOnPlane(pole), elevation: Math.asin(direction.y),
-            weather: controls.weather.values.indexOf(weather) };
+            weather: controls.weather.values.indexOf(weather) });
           skyTap = true;
         }
         return;
@@ -190,7 +223,7 @@ export function createTimePanel(scene, xr, { setTime, selectPreset, toggleCycle,
       pressedDesk = desk;
       if (desk.kind === 'controls') togglePanel();
       if (desk.kind === 'place') selectPlace(desk.place);
-      if (desk.kind === 'dial') {
+      if (desk.kind === 'dial' && !skyDrags.size) {
         dragOwner = controller;
         nearGrab = !!desk.near;
         podium.grab(desk);
@@ -200,28 +233,34 @@ export function createTimePanel(scene, xr, { setTime, selectPreset, toggleCycle,
     controller.addEventListener('select', () => {
       const {menu,desk} = target();
       if (pressedButton && !pressedButton.place && menu && buttonAt(menu) === pressedButton) pressedButton.action();
-      else if (skyTap && !skyDrag?.moved && !pressedDesk && !panel.visible && !desk && !dragOwner) identify(controllerRay(controller));
+      else if (skyTap && !skyDrags.get(controller)?.moved && !pressedDesk && !panel.visible && !desk && !dragOwner) identify(controllerRay(controller));
       pressedButton = pressedDesk = undefined;
     });
     for (const event of ['selectend', 'disconnected']) {
       controller.addEventListener(event, () => {
-        if (skyDrag?.owner === controller) {
-          skyTap = event !== 'disconnected' && !skyDrag.moved;
-          skyDrag = undefined;
+        const drag = skyDrags.get(controller);
+        if (drag) {
+          skyTap = event !== 'disconnected' && !drag.moved;
+          skyDrags.delete(controller);
         }
         if (dragOwner === controller) dragOwner = undefined;
         if (event === 'disconnected') pressedButton = pressedDesk = undefined;
       });
     }
-    return { controller, line };
+    return pointer;
   });
 
   xr.addEventListener('sessionstart', () => { placePodium = true; });
   xr.addEventListener('sessionend', () => {
     panel.visible = false;
     showOnNextFrame = false;
-    dragOwner = skyDrag = undefined;
-    for (const { line } of controllers) line.visible = false;
+    dragOwner = undefined;
+    skyDrags.clear();
+    for (const pointer of controllers) {
+      pointer.cursor.visible = pointer.line.visible = false;
+      pointer.hover = undefined;
+    }
+    lastRender = '';
   });
 
   function update({ hour, mode, place, date, presets, settings, sound, audioError, guide, visitLabel }) {
@@ -229,11 +268,23 @@ export function createTimePanel(scene, xr, { setTime, selectPreset, toggleCycle,
       const pose = xr.getFrame()?.getViewerPose(xr.getReferenceSpace());
       if (pose) locate(pose.transform);
     }
-    for (const { controller, line } of controllers) {
+    for (const pointer of controllers) {
+      const { controller, line, cursor } = pointer;
       line.visible = controller.visible;
-      if (!line.visible || !controller.visible) continue;
+      const menu = controller.visible && panel.visible && aim(controller);
+      const hover = menu ? buttonAt(menu) : undefined;
+      if (pointer.hover !== hover) {
+        pointer.hover = hover;
+        lastRender = '';
+      }
+      cursor.visible = Boolean(menu);
+      if (menu) {
+        cursor.position.set((menu.x / width - .5) * panelWidth, (.5 - menu.y / height) * panel.geometry.parameters.height, .001);
+      }
+      if (!controller.visible) continue;
+      const skyDrag = skyDrags.get(controller);
       const sight = controllerRay(controller);
-      if (skyDrag?.owner === controller && skyDrag.hand) {
+      if (skyDrag?.hand) {
         const frame = xr.getFrame();
         const space = xr.getReferenceSpace();
         const tip = frame?.getJointPose(skyDrag.hand.get('index-finger-tip'), space);
@@ -246,14 +297,13 @@ export function createTimePanel(scene, xr, { setTime, selectPreset, toggleCycle,
             skyDrag.elevation = Math.asin(direction.y);
             skyDrag.handLocated = true;
           }
-          moveSky(controller, direction);
+          moveSky(skyDrag, direction);
         }
-      } else moveSky(controller, sight.direction);
+      } else moveSky(skyDrag, sight.direction);
       const dragging = dragOwner === controller;
       const desk = dragging ? (nearGrab ? podium.touch(sight, true) : podium.pick(sight, true))
         : podium.touch(sight) || podium.pick(sight);
-      const menu = panel.visible && aim(controller);
-      line.scale.z = Math.min(menu?.distance ?? desk?.distance ?? Infinity, 1.8);
+      line.scale.z = menu?.distance ?? Math.min(desk?.distance ?? Infinity, 1.8);
       if (dragOwner === controller && desk?.kind === 'dial') setTime(podium.hourAt(desk));
     }
     if (!panel.visible) return;
@@ -271,14 +321,14 @@ export function createTimePanel(scene, xr, { setTime, selectPreset, toggleCycle,
     soundSwitch.label = soundButton.label;
     for (const button of placeButtons) button.active = button.place.name === place;
     for (const tab of tabs) tab.active = tab.label === page;
-    drawPanel(context, minute, date, buttons(), page, settings, guide);
+    drawPanel(context, minute, date, buttons(), page, settings, guide, controllers);
     texture.needsUpdate = true;
   }
 
   return { update };
 }
 
-function drawPanel(context, minute, date, buttons, page, settings, guide) {
+function drawPanel(context, minute, date, buttons, page, settings, guide, pointers) {
   function text(value, x, y, size, color = '#f6f2dc') {
     context.font = size + 'px system-ui, sans-serif';
     context.fillStyle = color;
@@ -307,10 +357,18 @@ function drawPanel(context, minute, date, buttons, page, settings, guide) {
     text('Historical sky · 20 July 1969', width / 2, 432, 28, '#b3d69e');
     text(date + ' · ' + formatSolarTime(minute) + ' solar time', width / 2, 575, 26);
   }
-  for (const { x, y, w, h, label, disabled, active } of buttons) {
+  for (const button of buttons) {
+    const { x, y, w, h, label, disabled, active } = button;
     context.fillStyle = disabled ? '#182920' : active ? '#d6c497' : '#233c2d';
     context.fillRect(x, y, w, h);
+    if (pointers.some(pointer => pointer.hover === button)) {
+      context.lineWidth = 5;
+      context.strokeStyle = active ? '#31472e' : '#ffe093';
+      context.strokeRect(x + 3, y + 3, w - 6, h - 6);
+    }
     text(label, x + w / 2, y + h / 2, h < 45 ? 23 : 30, disabled ? '#8c9a89' : active ? '#17251b' : '#f6f2dc');
   }
-  text(settings.skyTool === 'Time' ? 'Hold the sky · Follow the sun’s arc' : 'Hold the sky · Lift for heavier weather', 278, 692, 24, '#b3d69e');
+  const hint = { 'Split hands': 'Left · weather     Right · time', 'Swap hands': 'Left · time     Right · weather',
+    Time: 'Hold the sky · Follow the sun’s arc', Weather: 'Hold the sky · Lift for heavier weather' };
+  text(hint[settings.skyTool], 278, 692, 24, '#b3d69e');
 }

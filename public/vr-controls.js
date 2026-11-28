@@ -5,7 +5,7 @@ export const controls = {
   wind: { label: 'Wind', values: ['Calm', 'Gentle', 'Breezy'], initial: 'Gentle' },
   cloud: { label: 'Cloud cover', max: 1, step: .1, initial: 0 },
   foliage: { label: 'Foliage density', max: 1, step: .1, initial: 1 },
-  skyTool: { label: 'Sky gesture', values: ['Time', 'Weather'] },
+  skyTool: { label: 'Sky gesture', values: ['Split hands', 'Swap hands', 'Time', 'Weather'] },
   stars: { label: 'Star brightness', max: 2, step: .1, initial: 1 },
   figures: { label: 'Constellations', values: ['Off', 'On'] },
   compass: { label: 'Compass', values: ['Off', 'On'] },
