@@ -40,7 +40,7 @@
     button.disabled = true;
     try {
       // The headset requires a button press to request an immersive session.
-      session = await navigator.xr.requestSession('immersive-vr', { requiredFeatures: ['local-floor'] });
+      session = await navigator.xr.requestSession('immersive-vr', { requiredFeatures: ['local-floor'], optionalFeatures: ['hand-tracking'] });
       await renderer.xr.setSession(session);
     } catch (error) {
       if (session) await session.end().catch(() => {});

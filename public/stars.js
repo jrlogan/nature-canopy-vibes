@@ -37,7 +37,11 @@ class StarField {
     ];
 
     // Constellation stick figures — [star_name_A, star_name_B] pairs
-    this.constellations = {
+    this.constellations = StarField.constellationLines();
+  }
+
+  static constellationLines() {
+    return {
       'Orion':       [['Rigel','Bellatrix'],['Rigel','Saiph'],
                       ['Bellatrix','Betelgeuse'],['Saiph','Betelgeuse'],
                       ['Betelgeuse','Bellatrix'],

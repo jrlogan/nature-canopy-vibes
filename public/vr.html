@@ -27,6 +27,7 @@
     .observer { display: flex; flex-wrap: wrap; gap: 6px 12px; margin-top: 8px; }
     .observer select, .observer input { font: inherit; color-scheme: dark; }
     main { max-height: calc(100dvh - 32px); overflow: auto; }
+    .control-row { display: grid; grid-template-columns: 1fr minmax(85px, 1fr) 3em; align-items: center; gap: 6px; margin: 8px 0; }
     summary { cursor: pointer; padding: 8px 0; color: #d4ebaf; }
     main.podium-view > :not(#view-podium) { display:none; }
     main.podium-view { padding:6px 9px; }
@@ -40,19 +41,20 @@
     button:focus-visible, a:focus-visible, canvas:focus-visible { outline: 2px solid #fff; outline-offset: -2px; }
   </style>
   <script src="vendor/astronomy.browser.min.js" defer></script>
-  <script src="stars.js" defer></script>
-  <script type="module" src="vr.js?entry=2" onerror="window.clearingVR?.failed()"></script>
+  <script src="stars.js?clearing=3" defer></script>
+  <script type="module" src="vr.js?clearing=3" onerror="window.clearingVR?.failed()"></script>
 </head>
 <body>
   <header id="vr-entry" aria-label="Immersive VR">
     <strong>The Clearing</strong>
     <button id="enter" type="button" aria-describedby="vr-status">Enter VR</button>
+    <button id="sound" disabled aria-pressed="false">Sound off</button>
     <p id="vr-status" role="status" aria-live="polite">Checking headset support…</p>
   </header>
   <main>
     <a href="./">Nature Canopy Vibes</a>
     <h1>The Clearing</h1>
-    <p id="look">Drag or use the arrow keys to look around. On the podium, click a place name or drag around the time dial.</p>
+    <p id="look">In VR, point up and hold the trigger or pinch to move the sky. Open Controls on the podium for weather and sound. In the browser, drag to look around.</p>
     <button id="view-podium">Look at podium</button>
     <fieldset id="place"><legend>Choose a place</legend></fieldset>
     <div class="observer">
@@ -70,15 +72,12 @@
       <button data-preset="Midnight" disabled>Midnight</button>
     </div>
     <button id="live" disabled>Live now</button>
-    <button id="sound" disabled aria-pressed="false">Sound off</button>
     <button id="cycle" disabled>Hold sky</button>
-    <details><summary>Forest conditions</summary>
-      <div class="observer"><label>Season <select id="season"></select></label>
-      <label>Weather <select id="weather"></select></label>
-      <label>Wind <select id="wind"></select></label></div>
-    </details>
+    <div id="scene-controls"></div>
+    <div id="sky-guide"><p id="bearing"></p><button id="mark-body">Mark in the sky</button>
+      <button id="visit-sky">Apollo 11 touchdown sky</button></div>
     <p id="status" role="status">Loading the clearing…</p>
   </main>
-  <script src="vr-entry.js"></script>
+  <script src="vr-entry.js?clearing=3"></script>
 </body>
 </html>

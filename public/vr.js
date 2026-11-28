@@ -1,10 +1,11 @@
 import * as THREE from './vendor/three/three.module.min.js';
-import { createPodium } from './vr-podium.js';
-import { createTimePanel, formatSolarTime } from './vr-time-panel.js';
-import { createAstronomy, localSolarClock, skyClock, solarPresets } from './vr-astronomy.js';
-import { createClearingAudio } from './vr-audio.js';
+import { createPodium } from './vr-podium.js?clearing=3';
+import { createTimePanel, formatSolarTime } from './vr-time-panel.js?clearing=3';
+import { createAstronomy, localSolarClock, skyClock, solarPresets } from './vr-astronomy.js?clearing=3';
+import { setupControls } from './vr-controls.js';
+import { createClearingAudio } from './vr-audio.js?clearing=3';
 
-import { buildLandscape, calendarSeason, choices, createWeather, createWildlife, groundHeight, leafSpray } from './vr-woodland.js';
+import { buildLandscape, calendarSeason, createWeather, createWildlife, groundHeight, leafSpray } from './vr-woodland.js?clearing=3';
 
 const status = document.querySelector('#status');
 const cycle = document.querySelector('#cycle');
@@ -38,7 +39,8 @@ function startClearing() {
   renderer.shadowMap.autoUpdate = false;
   renderer.xr.enabled = true;
   renderer.xr.setReferenceSpaceType('local-floor');
-  renderer.xr.setFramebufferScaleFactor(0.9);
+  renderer.xr.setFramebufferScaleFactor(1);
+  renderer.xr.setFoveation(.4);
   const canvas = renderer.domElement;
   canvas.tabIndex = 0;
   canvas.setAttribute('aria-label', 'Forest clearing. Use arrow keys to look around.');
@@ -59,23 +61,12 @@ function startClearing() {
 
   const sky = createSky(scene);
   const astronomy = createAstronomy(scene, sky);
-  const audio = createClearingAudio(renderer.xr);
+  const params = new URLSearchParams(location.search);
+  const { settings, set: changeSetting, step: stepSetting } = setupControls(params);
+  const audio = createClearingAudio(renderer.xr, settings);
   const forest = buildClearing(scene);
   const weather = createWeather(scene, randomSequence(8843));
   const wildlife = createWildlife(scene, randomSequence(419));
-  const settings = { season: 'Calendar', weather: 'Clear', wind: 'Gentle' };
-  const params = new URLSearchParams(location.search);
-  function changeSetting(key, value) {
-    settings[key] = value;
-    document.querySelector('#' + key).value = value;
-  }
-  for (const [key, values] of Object.entries(choices)) {
-    const select = document.querySelector('#' + key);
-    select.append(...values.map(value => new Option(value, value)));
-    if (values.includes(params.get(key))) settings[key] = params.get(key);
-    select.value = settings[key];
-    select.addEventListener('change', () => changeSetting(key, select.value));
-  }
   const dayTop = new THREE.Color(0x5194c1);
   const dayHorizon = new THREE.Color(0xc3dae0);
   const nightTop = new THREE.Color(0x040818);
@@ -94,6 +85,15 @@ function startClearing() {
       places.push(place);
     }
   }
+  let destination = place;
+  let fade = 0;
+  const veil = new THREE.Mesh(new THREE.SphereGeometry(2.3, 16, 12), new THREE.MeshBasicMaterial({
+    color: 0x182825, side: THREE.BackSide, transparent: true, depthWrite: false, fog: false,
+  }));
+  veil.name = 'Location transition';
+  veil.renderOrder = 100;
+  veil.visible = false;
+  scene.add(veil);
   const snapshot = new Date(params.get('instant') || '');
   const validSnapshot = snapshot.getUTCFullYear() >= 1700 && snapshot.getUTCFullYear() <= 2200;
   let { date, hour: solarTime } = localSolarClock(place, validSnapshot ? snapshot : new Date());
@@ -108,7 +108,7 @@ function startClearing() {
   function updateControls() {
     dateInput.value = date;
     for (const button of placePicker.querySelectorAll('button')) {
-      button.setAttribute('aria-pressed', String(button.value === place.name));
+      button.setAttribute('aria-pressed', String(button.value === destination.name));
     }
     for (const button of presetButtons) button.disabled = presets[button.dataset.preset] === null;
     liveButton.setAttribute('aria-pressed', String(mode === 'live'));
@@ -126,6 +126,7 @@ function startClearing() {
   function setTime(hour) {
     if (hour === null || (mode === 'hold' && solarTime === hour)) return;
     solarTime = hour;
+    if (mode === 'hold') return;
     mode = 'hold';
     updateControls();
   }
@@ -133,9 +134,9 @@ function startClearing() {
   function selectPreset(name) { setTime(presets[name]); }
 
   function setPlace(nextPlace) {
-    if (place === nextPlace) return;
-    place = nextPlace;
-    presets = solarPresets(place, date);
+    if (destination === nextPlace) return;
+    destination = nextPlace;
+    podium.update(solarTime, destination.name);
     updateControls();
   }
 
@@ -169,12 +170,33 @@ function startClearing() {
     }
   }
 
+  const bearing = document.querySelector('#bearing');
+  const markButton = document.querySelector('#mark-body');
+  const visitButton = document.querySelector('#visit-sky');
+  let returnClock;
+  function visitSky() {
+    const previous = returnClock;
+    const instant = previous?.instant ?? new Date('1969-07-20T20:17:40Z');
+    returnClock = previous ? undefined : { mode, instant: skyClock(place, date, solarTime) };
+    const local = localSolarClock(destination, instant);
+    mode = previous?.mode ?? 'hold';
+    solarTime = local.hour;
+    setDate(local.date);
+    updateControls();
+    visitButton.textContent = returnClock ? 'Restore previous time' : 'Apollo 11 touchdown sky';
+  }
+  const markBody = () => astronomy.mark(settings.target);
+  markButton.addEventListener('click', markBody);
+  visitButton.addEventListener('click', visitSky);
   const podium = createPodium(scene, places);
   const timePanel = createTimePanel(scene, renderer.xr, {
     setTime, selectPreset, toggleCycle, goLive, toggleSound, identify: astronomy.identify,
-    cycleSetting(key) {
-      const values = choices[key];
-      changeSetting(key, values[(values.indexOf(settings[key]) + 1) % values.length]);
+    stepSetting, visitSky, markBody,
+    skyState: () => ({ latitude: place.lat, tool: settings.skyTool, weather: settings.weather }),
+    setWeather: value => { if (settings.weather !== value) changeSetting('weather', value); },
+    advanceTime(delta) {
+      if (Math.abs(delta) < 1e-7) return;
+      setTime(rollClock(delta));
     },
     places, selectPlace: setPlace, podium,
     shiftDate: direction => {
@@ -185,26 +207,50 @@ function startClearing() {
     },
   });
 
+  function rollClock(delta) {
+    const hour = solarTime + delta;
+    if (hour >= 0 && hour < 24) return hour;
+    const shifted = new Date(Date.parse(date + 'T00:00:00Z') + Math.floor(hour / 24) * 86400000).toISOString().slice(0, 10);
+    if (shifted < dateInput.min || shifted > dateInput.max) return hour < 0 ? 0 : 24 - 1/3600;
+    setDate(shifted);
+    return THREE.MathUtils.euclideanModulo(hour, 24);
+  }
+
   function draw(time) {
     const dt = previousTime === undefined ? 0 : THREE.MathUtils.clamp((time - previousTime) / 1000, 0, 0.1);
     previousTime = time;
     elapsed += dt;
+    if (destination !== place || fade > 0) {
+      fade = THREE.MathUtils.clamp(fade + dt * (place === destination ? -1.8 : 2.8), 0, 1);
+      veil.visible = fade > 0;
+      veil.material.opacity = THREE.MathUtils.smoothstep(fade, 0, 1);
+      veil.position.copy(renderer.xr.isPresenting ? renderer.xr.getCamera().position : camera.position);
+      if (fade === 1 && place !== destination) {
+        place = destination;
+        presets = solarPresets(place, date);
+        updateControls();
+      }
+    }
     if (mode === 'live') {
       const local = localSolarClock(place, new Date());
       setDate(local.date);
       solarTime = local.hour;
     } else if (mode === 'cycle') {
-      solarTime = (solarTime + dt * 24 / 180) % 24;
+      solarTime = rollClock(dt * 24 / (60 * parseInt(settings.pace, 10)));
     }
 
-    podium.update(solarTime, place.name);
-    if (renderer.xr.isPresenting) timePanel.update({
-      hour: solarTime, mode, place: place.name, date, presets, settings, sound: audio.enabled, audioError,
-    });
+    podium.update(solarTime, destination.name);
     const minute = Math.floor(solarTime * 60 + 1e-8) % 1440;
     if (!panel.hidden && timeSlider.valueAsNumber !== minute) timeSlider.valueAsNumber = minute;
     if (!panel.hidden && readout.value !== formatSolarTime(minute)) readout.value = formatSolarTime(minute);
-    const sunAltitude = astronomy.update(place, skyClock(place, date, solarTime));
+    const sunAltitude = astronomy.update(place, skyClock(place, date, solarTime), settings);
+    const guide = astronomy.guide(settings.target);
+    if (bearing.textContent !== guide.caption) bearing.textContent = guide.caption;
+    markButton.disabled = !guide.visible;
+    if (renderer.xr.isPresenting) timePanel.update({
+      hour: solarTime, mode, place: destination.name, date, presets, settings, sound: audio.enabled, audioError,
+      guide, visitLabel: visitButton.textContent,
+    });
     const light = THREE.MathUtils.smoothstep(sunAltitude, -10, 12);
     const glow = (1 - THREE.MathUtils.smoothstep(Math.abs(sunAltitude + 1), 0, 19)) * 0.75;
 
@@ -220,25 +266,27 @@ function startClearing() {
     const breeze = { Calm: 0, Gentle: .7, Breezy: 2 }[settings.wind];
     const season = settings.season === 'Calendar' ? calendarSeason(date, place.lat) : settings.season;
     const conifers = place.name === 'Yellowstone';
-    forest.update(season, breeze, elapsed, conifers);
-    weather(settings.weather, breeze, light, dt, elapsed);
-    const rain = settings.weather === 'Rain';
+    forest.update(season, breeze, elapsed, conifers, settings.foliage);
+    const wetness = weather(settings.weather, breeze, light, dt, elapsed, settings.cloud);
+    const rain = settings.weather === 'Rain' || settings.weather === 'Storm';
     wildlife(elapsed, sunAltitude, season, place, rain);
     const cloudy = settings.weather === 'Cloudy';
-    sunlight.intensity *= rain ? .22 : cloudy ? .70 : 1;
+    sunlight.intensity *= (1 - .78 * wetness) * (cloudy ? .70 : 1);
     if (conifers) hemisphere.intensity *= .78;
     if (sunlight.intensity > 0 && elapsed - shadowTime >= 1 / 12) {
       renderer.shadowMap.needsUpdate = true;
       shadowTime = elapsed;
     }
-    scene.fog.density = rain ? .043 : cloudy ? .025 : .016;
-    if (rain) scene.fog.color.multiplyScalar(.62);
+    scene.fog.density = .016 + wetness * .032 + (cloudy ? .009 : 0);
+    scene.fog.color.multiplyScalar(1 - .38 * wetness);
+    sky.horizon.value.multiplyScalar(1 - .44 * wetness);
+    sky.top.value.lerp(scene.fog.color, wetness * .8);
 
     if (!renderer.xr.isPresenting) {
       camera.position.set(0, 1.45, 0);
       camera.rotation.set(pitch, yaw, 0, 'YXZ');
     }
-    audio.update(camera, sunAltitude, breeze, rain);
+    audio.update(camera, sunAltitude, breeze, settings.weather, season, place.lat);
     renderer.render(scene, camera);
   }
 
@@ -261,6 +309,11 @@ function startClearing() {
     canvas.focus({ preventScroll: true });
     const desk = podium.pick(rayForPointer(event));
     drag = { x: event.clientX, y: event.clientY, distance: 0, desk };
+    if (desk?.kind === 'controls') {
+      panel.classList.remove('podium-view');
+      viewPodium.textContent = 'Look at podium';
+      document.querySelector('#scene-controls details').open = true;
+    }
     if (desk?.kind === 'place') setPlace(desk.place);
     if (desk?.kind === 'dial') {
       podium.grab(desk);
@@ -424,7 +477,8 @@ function buildClearing(scene) {
     bladePixels = context.getImageData(0, 0, maskSize, maskSize).data;
   });
   // The atlas is grayscale pigment density, tinted in linear space for each season.
-  bladeMap.anisotropy = 4;
+  bladeMap.anisotropy = 8;
+  bladeMap.minFilter = THREE.LinearMipmapLinearFilter;
   const leaves = new THREE.MeshLambertMaterial({
     map: bladeMap, alphaTest: .38, alphaToCoverage: true, side: THREE.DoubleSide, vertexColors: true,
   });
@@ -454,6 +508,20 @@ function buildClearing(scene) {
         #endif
       ` + shader.vertexShader.replace('#include <project_vertex>', projectCanopy);
       if (material === leaves) {
+        if (shader.fragmentShader.includes('#include <opaque_fragment>')) {
+          // Carry the filtered atlas coverage into MSAA as blades approach pixel size.
+          shader.fragmentShader = shader.fragmentShader.replace('#include <alphatest_fragment>', `
+            #ifdef ALPHA_TO_COVERAGE
+              float farLeaf = smoothstep(6.0, 24.0, length(vViewPosition));
+              float feather = max(.025, fwidth(diffuseColor.a));
+              float coverage = smoothstep(alphaTest-feather*.5, alphaTest+feather*.5, diffuseColor.a);
+              diffuseColor.a = mix(coverage, diffuseColor.a, farLeaf);
+              if (diffuseColor.a < .015) discard;
+            #else
+              #include <alphatest_fragment>
+            #endif
+          `);
+        }
         shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', `
           #if NUM_DIR_LIGHTS > 0
             vec3 sunDir = directionalLights[0].direction;
@@ -497,7 +565,7 @@ function buildClearing(scene) {
       }
     };
   }
-  const { ground, lodgepoles } = buildLandscape(scene, randomSequence(4532));
+  const { ground, lodgepoles, setDensity } = buildLandscape(scene, randomSequence(4532));
 
   const branches = [];
   const crowns = [];
@@ -519,14 +587,14 @@ function buildClearing(scene) {
     const fork = vector(x * 0.93, height * 0.58, z * 0.93);
     const top = vector(x * 0.86, height, z * 0.86);
     const color = pick(bark);
-    branches.push([base, fork, thickness, color], [fork, top, thickness * 0.63, color]);
+    branches.push([base, fork, thickness, color], [fork, top, thickness * 0.53, color]);
     for (let j = 0; j < 5; j++) {
       const reach = angle + Math.PI + (random() - 0.5) * 2.8;
       const start = fork.clone().lerp(top, 0.08 + j * 0.17);
       const length = 1.5 + random() * (i < 12 ? 3.6 : 2.5);
       const joint = start.clone().add(vector(Math.cos(reach) * length * 0.55, 0.4, Math.sin(reach) * length * 0.55));
       const tip = start.clone().add(vector(Math.cos(reach) * length, 1 + random(), Math.sin(reach) * length));
-      branches.push([start, joint, thickness * 0.39, color], [joint, tip, thickness * 0.19, color]);
+      branches.push([start, joint, thickness * 0.39, color], [joint, tip, thickness * 0.207, color]);
 
       for (let k = 0; k < 10; k++) {
         const base = joint.clone().lerp(tip, random());
@@ -548,7 +616,7 @@ function buildClearing(scene) {
     for (let j = firstCrown; j < crowns.length; j++) crownRoots.push(base.y);
   }
 
-  const branchesMesh = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.53, 1, 1, 7), wood, branches.length);
+  const branchesMesh = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.53, 1, 1, 8, 1, true), wood, branches.length);
   const pose = new THREE.Object3D();
   const up = vector(0, 1, 0);
   branches.forEach(([start, end, thickness, color], index) => {
@@ -598,7 +666,9 @@ function buildClearing(scene) {
   };
   let currentSeason;
   return {
-    update(season, breeze, elapsed, conifers) {
+    update(season, breeze, elapsed, conifers, density) {
+      setDensity(density);
+      crownMesh.geometry.setDrawRange(0, Math.round(11 * density) * 24);
       lodgepoles.visible = conifers;
       branchesMesh.visible = !conifers;
       crownMesh.visible = !conifers && season !== 'Winter';

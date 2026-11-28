@@ -96,12 +96,14 @@ export function createPodium(scene, places) {
     }
     words('SOLAR TIME',dialX,.205,28,'#f3dfb4');
     words('CHOOSE A PLACE',.224,.198,32,'#f3dfb4');
+    words('Controls  ›', .224, -.193, 34, '#ffdf9c');
     for(const p of plaques) {
       const active = p.place.name===current;
       ctx.fillStyle=active?'#d8c28f':'#293b34';
       ctx.fillRect((p.x-p.w/2+width/2)*scale,(depth/2-p.y-p.h/2)*scale,p.w*scale,p.h*scale);
       words((active?'✓  ':'')+p.place.name,p.x,p.y,37,active?'#192b24':'#f2e7cc');
     }
+    texture.needsUpdate = true;
   }
 
   function position(head, forward) {
@@ -124,6 +126,7 @@ export function createPodium(scene, places) {
   // pointing direction misses the desk. Use the desk plane for distant rays.
   // Include half the gap around each painted name in its hit area.
   function placeAt(x, y, distance) {
+    if (Math.abs(x-.224) < .175 && Math.abs(y+.193) < .029) return {kind:'controls',distance};
     const plaque = plaques.find(p => Math.abs(x-p.x) <= p.w/2+.005 && Math.abs(y-p.y) <= step/2);
     return plaque ? {kind:'place', place:plaque.place, distance} : null;
   }

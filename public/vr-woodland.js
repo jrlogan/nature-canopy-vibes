@@ -1,12 +1,6 @@
 // Woodland detail shared by the desktop and immersive views.
 import * as THREE from './vendor/three/three.module.min.js';
 
-export const choices = {
-  season: ['Calendar', 'Spring', 'Summer', 'Autumn', 'Winter'],
-  weather: ['Clear', 'Cloudy', 'Rain'],
-  wind: ['Calm', 'Gentle', 'Breezy'],
-};
-
 export function calendarSeason(date, latitude) {
   const month = Number(date.slice(5, 7)) % 12;
   return ['Winter', 'Spring', 'Summer', 'Autumn'][(Math.floor(month / 3) + (latitude < 0 ? 2 : 0)) % 4];
@@ -61,31 +55,81 @@ export function leafSpray(random) {
   return geometry;
 }
 
-// Overlapping tapered boughs give each tier an irregular lower edge.
-function pineBoughs(random) {
+// A spray has a shaded centre and individually visible needles at its edges.
+// Paint once and let the mip chain merge those needles into masses at distance.
+function pineSpray(random) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 192;
+  canvas.height = 256;
+  const ink = canvas.getContext('2d');
+  ink.lineCap = 'round';
+  function stroke(x, y, endX, endY, width, shade) {
+    ink.strokeStyle = 'rgb(' + shade + ',' + shade + ',' + shade + ')';
+    ink.lineWidth = width;
+    ink.beginPath();
+    ink.moveTo(x, y);
+    ink.lineTo(endX, endY);
+    ink.stroke();
+  }
+  stroke(96, 254, 96, 7, 5, 138);
+  for (let row = 0; row < 32; row++) {
+    const t = row / 32;
+    const start = 250 - t * 233;
+    for (const side of [-1, 1]) {
+      const span = (39 + 33 * Math.sin(Math.PI * t)) * (1 - t ** 3) * (.75 + random() * .25);
+      const lift = 16 + 30 * (1 - t);
+      stroke(96, start, 96 + side * span, start - lift, 2, 172);
+      for (let j = 0; j < 25; j++) {
+        const u = j / 25;
+        const x = 96 + side * span * u, y = start - lift * u;
+        const length = 3 + 12 * (1 - u) + random() * 8;
+        stroke(x, y, x + side * length, y - 3 - random() * 13, 1.6 + random() * 1.8, Math.round(155 + random() * 99));
+      }
+    }
+  }
+  const map = new THREE.CanvasTexture(canvas);
+  map.anisotropy = 4;
+  return map;
+}
+
+// Boughs attach at separate heights on one tapering crown. Each forks into
+// drooping sprays with upswept tips. Interleave heights for the density control.
+function pineBoughs(random, close) {
   const vertices = [];
-  for (let i = 0; i < 26; i++) {
-    const level = i / 26;
-    const angle = i * 2.4, sin = Math.sin(angle), cos = Math.cos(angle);
-    const r = (.95 - level * .79) * (.8 + random() * .28);
-    const y = -.18 + level * .62;
-    const tip = [cos * r, y - .21, sin * r];
-    const ridge = [cos * r * .62, y + .055, sin * r * .62];
-    const root = [0, y + .14, 0];
-    const w = .34 * r;
-    const left = [ridge[0] - sin*w, y - .095, ridge[2] + cos*w];
-    const right = [ridge[0] + sin*w, y - .095, ridge[2] - cos*w];
-    for (const point of [root, left, ridge, left, tip, ridge, tip, right, ridge, right, root, ridge]) vertices.push(...point);
+  const uv = [];
+  const boughs = close ? 72 : 42;
+  const forks = close ? [-1, 0, 1] : [0];
+  for (let i = 0; i < boughs; i++) {
+    const level = ((i * 31) % boughs + random() * .8) / boughs;
+    const bearing = i * 2.39996 + (random() - .5) * .65;
+    const radius = (.035 + (1 - level) ** .72) * (.64 + random() * .38);
+    const y = .22 + level * .78;
+    for (const fork of forks) {
+      const angle = bearing + fork * .26;
+      const dx = Math.cos(angle), dz = Math.sin(angle);
+      const reach = radius * (fork ? .81 : 1);
+      const spread = reach * (.16 + .08 * random());
+      const ridge = [dx * reach * .62, y - .024, dz * reach * .62];
+      const root = [Math.cos(bearing)*reach*.09, y + .023, Math.sin(bearing)*reach*.09];
+      const tip = [dx * reach, y - .033 - reach * .028, dz * reach];
+      const left = [ridge[0] - dz * spread, y - .062, ridge[2] + dx * spread];
+      const right = [ridge[0] + dz * spread, y - .062, ridge[2] - dx * spread];
+      for (const point of [root,left,ridge,left,tip,ridge,tip,right,ridge,right,root,ridge]) {
+        vertices.push(...point);
+        uv.push(point === left ? 0 : point === right ? 1 : .5, point === tip ? 1 : point === root ? 0 : .62);
+      }
+    }
   }
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
   geometry.computeVertexNormals();
   return geometry;
 }
 
-function buildPines(scene, random, count, close) {
+function buildPines(scene, random, count, close, needles) {
   const pose = new THREE.Object3D();
-  const pines = new THREE.InstancedMesh(pineBoughs(random), new THREE.MeshLambertMaterial({ side: THREE.DoubleSide }), count * 3);
+  const pines = new THREE.InstancedMesh(pineBoughs(random, close), needles, count);
   const trunks = new THREE.InstancedMesh(new THREE.CylinderGeometry(.38, 1, 1, 6),
     new THREE.MeshLambertMaterial({ color: 0x514435 }), count);
   for (let i = 0; i < trunks.count; i++) {
@@ -99,14 +143,12 @@ function buildPines(scene, random, count, close) {
     pose.scale.set(w * .13, h * .70 + .3, w * .13);
     pose.updateMatrix();
     trunks.setMatrixAt(i, pose.matrix);
-    for (let j = 0; j < 3; j++) {
-      pose.position.set(x, base + h * (.32 + .24 * j), z);
-      pose.scale.set(w * (1 - .23 * j), h * (.58 - .09 * j), w * (1 - .23 * j));
-      pose.rotation.y = angle + j;
-      pose.updateMatrix();
-      pines.setMatrixAt(i * 3 + j, pose.matrix);
-      pines.setColorAt(i * 3 + j, new THREE.Color([0x263e35, 0x345140, 0x3d5947][j]));
-    }
+    pose.position.set(x, base, z);
+    pose.scale.set(w, h, w * (.86 + random() * .27));
+    pose.rotation.y = angle;
+    pose.updateMatrix();
+    pines.setMatrixAt(i, pose.matrix);
+    pines.setColorAt(i, new THREE.Color().setHSL(.365 + random() * .025, .19 + random() * .08, .20 + random() * .085));
   }
   trunks.castShadow = pines.castShadow = true;
   const stand = new THREE.Group();
@@ -135,8 +177,11 @@ export function buildLandscape(scene, random) {
   scene.add(ground);
 
   const pose = new THREE.Object3D();
-  buildPines(scene, random, 140, false);
-  const lodgepoles = buildPines(scene, random, 52, true);
+  const needles = new THREE.MeshLambertMaterial({
+    map: pineSpray(random), side: THREE.DoubleSide, alphaTest: .14, alphaToCoverage: true,
+  });
+  const distantPines = buildPines(scene, random, 140, false, needles);
+  const lodgepoles = buildPines(scene, random, 52, true, needles);
   lodgepoles.visible = false;
 
   const stones = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(1), new THREE.MeshLambertMaterial(), 94);
@@ -170,7 +215,13 @@ export function buildLandscape(scene, random) {
   scene.add(grass);
   ground.receiveShadow = stones.receiveShadow = grass.receiveShadow = true;
   stones.castShadow = true;
-  return { ground, lodgepoles };
+  function setDensity(value) {
+    for (const stand of [lodgepoles, distantPines]) {
+      const needles = stand.children[1].geometry;
+      needles.setDrawRange(0, Math.round(value * needles.attributes.position.count / 12) * 12);
+    }
+  }
+  return { ground, lodgepoles, setDensity };
 }
 
 export function createWeather(scene, random) {
@@ -237,14 +288,25 @@ export function createWeather(scene, random) {
   }));
   rain.renderOrder = 2;
   scene.add(rain);
-  return function update(weather, breeze, light, dt, elapsed) {
-    rain.visible = weather === 'Rain';
-    clouds.visible = weather !== 'Clear';
+  let wetness = 0;
+  let initialized = false;
+  return function update(weather, breeze, light, dt, elapsed, cloudCover) {
+    const storm = weather === 'Storm';
+    const raining = storm || weather === 'Rain';
+    const coverage = Math.max(cloudCover, raining ? 1 : weather === 'Cloudy' ? .64 : 0);
+    const targetDrops = storm ? 1 : raining ? .56 : 0;
+    wetness = initialized ? THREE.MathUtils.damp(wetness, targetDrops, 2.2, dt) : targetDrops;
+    uniforms.cover.value = initialized ? THREE.MathUtils.damp(uniforms.cover.value, coverage, 2.2, dt) : coverage;
+    initialized = true;
+    const dropCount = Math.round(wetness * 760);
+    rain.visible = dropCount > 0;
+    geometry.setDrawRange(0, dropCount * 2);
+    clouds.visible = uniforms.cover.value > .01;
     uniforms.drift.value += dt * breeze * .0018;
-    uniforms.cover.value = weather === 'Rain' ? 1 : .66;
     uniforms.daylight.value = rainUniforms.light.value = light;
     rainUniforms.time.value = elapsed;
-    rainUniforms.lean.value = breeze * .12;
+    rainUniforms.lean.value = breeze * .12 + wetness * .24;
+    return wetness;
   };
 }
 

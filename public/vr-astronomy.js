@@ -66,7 +66,7 @@ export function createAstronomy(scene, sky) {
   const stars = new THREE.Points(geometry, new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
-    uniforms: { night: sky.night },
+    uniforms: { night: sky.night, gain: { value: 1 } },
     vertexShader: `
       attribute float strength;
       attribute vec3 tint;
@@ -80,12 +80,12 @@ export function createAstronomy(scene, sky) {
       }
     `,
     fragmentShader: `
-      uniform float night;
+      uniform float night, gain;
       varying float opacity;
       varying vec3 starTint;
       void main() {
         float disc = 1.0 - smoothstep(0.12, 0.5, length(gl_PointCoord - 0.5));
-        gl_FragColor = vec4(starTint, disc * opacity * night);
+        gl_FragColor = vec4(starTint, disc * opacity * night * gain);
         #include <colorspace_fragment>
       }
     `,
@@ -122,6 +122,33 @@ export function createAstronomy(scene, sky) {
     return mesh;
   })];
   scene.add(...objects);
+
+  const names = new Map(catalog.map((row, index) => [row[6], index]));
+  const pairs = Object.values(StarField.constellationLines()).flat().map(pair => pair.map(name => names.get(name)))
+    .filter(pair => pair.every(i => i !== undefined));
+  const lines = new THREE.BufferGeometry();
+  lines.setAttribute('position', positions);
+  const indices = new THREE.BufferAttribute(new Uint16Array(pairs.length * 2), 1).setUsage(THREE.DynamicDrawUsage);
+  lines.setIndex(indices);
+  const figures = new THREE.LineSegments(lines, new THREE.LineBasicMaterial({
+    color: 0xb6d9e9, transparent: true, depthWrite: false, fog: false,
+  }));
+  figures.frustumCulled = false;
+  const compass = new THREE.Group();
+  ['N', 'E', 'S', 'W'].forEach((name, i) => {
+    const face = document.createElement('canvas');
+    face.width = face.height = 96;
+    const ink = face.getContext('2d');
+    ink.font = 'bold 64px system-ui';
+    ink.textAlign = 'center';
+    ink.fillStyle = '#f3e1aa';
+    ink.fillText(name, 48, 71);
+    const badge = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(face), fog: false, depthWrite: false }));
+    badge.scale.setScalar(1.7);
+    badge.position.set(20 * Math.sin(i * Math.PI/2), 5, -20 * Math.cos(i * Math.PI/2));
+    compass.add(badge);
+  });
+  scene.add(figures, compass);
 
   const targets = bodies.map((name, index) => ({ name, position: objects[index].position, visible: false }));
   const namedStars = [];
@@ -202,7 +229,11 @@ export function createAstronomy(scene, sky) {
   let sunAltitude = 0;
   const direction = new THREE.Vector3();
 
-  function update(place, instant) {
+  function update(place, instant, settings = {}) {
+    stars.material.uniforms.gain.value = settings.stars ?? 1;
+    compass.visible = settings.compass === 'On';
+    figures.visible = settings.figures === 'On' && sunAltitude < -5;
+    figures.material.opacity = sky.night.value * .48;
     const nextKey = place.name + ':' + Math.floor(instant.getTime() / 20000);
     if (key === nextKey) return sunAltitude;
     key = nextKey;
@@ -217,6 +248,15 @@ export function createAstronomy(scene, sky) {
       positions.setXYZ(i, -star.y * 105, star.z * 105, -star.x * 105);
     });
     positions.needsUpdate = true;
+    figures.visible = settings.figures === 'On' && sunAltitude < -5;
+    let count = 0;
+    for (const [a,b] of pairs) {
+      if (positions.getY(a) <= 0 || positions.getY(b) <= 0) continue;
+      indices.setX(count++, a);
+      indices.setX(count++, b);
+    }
+    indices.needsUpdate = true;
+    lines.setDrawRange(0, count);
     for (const target of namedStars) {
       target.position.fromBufferAttribute(positions, target.index);
       target.visible = sunAltitude < -5 && target.position.y > 0;
@@ -235,5 +275,18 @@ export function createAstronomy(scene, sky) {
     return sunAltitude;
   }
 
-  return { update, identify };
+  function guide(name) {
+    const target = targets[bodies.indexOf(name)];
+    const p = target.position;
+    const altitude = Math.round(Math.asin(p.y / (p.length() || 1)) / rad);
+    const azimuth = Math.round(Math.atan2(p.x, -p.z) / rad + 360) % 360;
+    const heading = ['N','NE','E','SE','S','SW','W','NW'][Math.round(azimuth / 45) % 8];
+    return { caption: Math.abs(altitude) + '° ' + (p.y < 0 ? 'below' : 'above') + ' horizon · ' + heading + ' ' + azimuth + '°',
+      visible: target.visible };
+  }
+  function mark(name) {
+    selected = targets[bodies.indexOf(name)];
+    trackLabel();
+  }
+  return { update, identify, guide, mark };
 }

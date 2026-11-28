@@ -2,10 +2,11 @@ import { Quaternion, Vector3 } from './vendor/three/three.module.min.js';
 
 // Synthesized woodland ambience. Its schedule uses audio time, independently
 // of the sky clock, so moving the dial never speeds the calls up.
-export function createClearingAudio(xr) {
+export function createClearingAudio(xr, settings) {
   let audio;
   let enabled = false;
   let nextCall = 0;
+  let nextThunder = 0;
   let wasAudible = false;
   const forward = new Vector3();
   const up = new Vector3();
@@ -43,7 +44,45 @@ export function createClearingAudio(xr) {
     rustle.connect(filter).connect(breeze).connect(sourceAt(2.8, 6, -1));
     rustle.start();
 
-    return { context, master, breeze, bird: sourceAt(-5, 5, -7), owl: sourceAt(8, 4, 9) };
+    function noiseLayer(type, frequency, position, offset) {
+      const source = context.createBufferSource();
+      source.buffer = buffer;
+      source.loop = true;
+      const tone = context.createBiquadFilter();
+      tone.type = type;
+      tone.frequency.value = frequency;
+      tone.Q.value = .55;
+      const gain = context.createGain();
+      gain.gain.value = 0;
+      source.connect(tone).connect(gain).connect(sourceAt(...position));
+      source.start(0, offset);
+      return gain;
+    }
+    const patter = noiseLayer('bandpass', 3200, [-3, 3, -2], .41);
+    const rainfall = noiseLayer('lowpass', 1800, [4, 2, 3], 1.24);
+    const thunder = noiseLayer('lowpass', 150, [-8, 3, -11], .73);
+    const cricket = context.createOscillator();
+    cricket.frequency.value = 3550;
+    const insects = context.createGain();
+    insects.gain.value = 0;
+    // A short recorded envelope keeps chirps smooth between headset frames.
+    const envelope = context.createBuffer(1, context.sampleRate, context.sampleRate);
+    const pulse = envelope.getChannelData(0);
+    for (let i = 0; i < pulse.length; i++) {
+      const t = i / pulse.length;
+      pulse[i] = t < .32 ? Math.sin(Math.PI * t / .32) ** 2 * Math.sin(Math.PI * t * 26) ** 4 : 0;
+    }
+    const rhythm = context.createBufferSource();
+    rhythm.buffer = envelope;
+    rhythm.loop = true;
+    const gate = context.createGain();
+    gate.gain.value = 0;
+    rhythm.connect(gate.gain);
+    cricket.connect(gate).connect(insects).connect(sourceAt(3, .35, -2));
+    rhythm.start();
+    cricket.start();
+    return { context, master, breeze, patter, rainfall, thunder, insects,
+      bird: sourceAt(-5, 5, -7), owl: sourceAt(8, 4, 9) };
   }
 
   async function toggle() {
@@ -66,7 +105,7 @@ export function createClearingAudio(xr) {
     const audible = enabled && (session ? session.visibilityState === 'visible' : !document.hidden);
     if (audible === wasAudible) return;
     const now = context.currentTime;
-    master.gain.setTargetAtTime(audible ? 0.58 : 0, now, 0.05);
+    master.gain.setTargetAtTime(audible ? settings.volume : 0, now, 0.05);
     if (audible) nextCall = now + 2;
     wasAudible = audible;
   }
@@ -78,7 +117,7 @@ export function createClearingAudio(xr) {
   });
   xr.addEventListener('sessionend', syncAudibility);
 
-  function update(camera, sunAltitude, wind, rain) {
+  function update(camera, sunAltitude, wind, weather, season, latitude) {
     if (!wasAudible) return;
     const { context, breeze } = audio;
     const now = context.currentTime;
@@ -103,12 +142,25 @@ export function createClearingAudio(xr) {
     listener.upX.value = up.x;
     listener.upY.value = up.y;
     listener.upZ.value = up.z;
-    breeze.gain.value = wind * (0.044 + 0.016 * Math.sin(now * 0.6)) + (rain ? 0.09 : 0);
+    const storm = weather === 'Storm';
+    const rain = storm || weather === 'Rain';
+    const gust = .65 + .22 * Math.sin(now * .37) + .13 * Math.sin(now * .81);
+    audio.master.gain.setTargetAtTime(settings.volume, now, .085);
+    breeze.gain.value = settings.windMix * wind * (.11 + .10 * gust);
+    audio.patter.gain.setTargetAtTime(rain ? settings.rainMix * (.28 + .10 * gust) : 0, now, .42);
+    audio.rainfall.gain.setTargetAtTime(rain ? settings.rainMix * (storm ? .58 : .27) : 0, now, .6);
+    audio.insects.gain.setTargetAtTime(!rain && season === 'Summer' && sunAltitude < -2 && Math.abs(latitude) < 60
+      ? settings.calls * .035 : 0, now, .45);
+    if (!storm) nextThunder = 0;
+    else if (!nextThunder) nextThunder = now + 2;
+    else if (now > nextThunder + 5) nextThunder = now + 8 + Math.random() * 12;
+    const rumble = storm && now >= nextThunder ? Math.sin(Math.PI * Math.min(1, (now-nextThunder)/5)) ** 2 : 0;
+    audio.thunder.gain.setTargetAtTime(settings.rainMix * rumble * (3 + gust), now, .15);
 
-    if (now >= nextCall) {
+    if (now >= nextCall && !rain && settings.calls > 0) {
       const owl = sunAltitude < -6;
       call(owl, now);
-      nextCall = now + 17 + Math.random() * 14;
+      nextCall = now + (owl ? 15 : 6) + Math.random() * 10;
     }
   }
 
@@ -127,7 +179,7 @@ export function createClearingAudio(xr) {
       oscillator.frequency.exponentialRampToValueAtTime(pitch * 1.15, start + duration * .35);
       oscillator.frequency.exponentialRampToValueAtTime(pitch * .9, end);
       gain.gain.setValueAtTime(.0001, start);
-      gain.gain.linearRampToValueAtTime(owl ? .24 : .12, start + duration * .2);
+      gain.gain.linearRampToValueAtTime((owl ? .40 : .23) * settings.calls, start + duration * .2);
       gain.gain.exponentialRampToValueAtTime(.0001, end);
       oscillator.connect(gain).connect(owl ? audio.owl : bird);
       oscillator.start(start);

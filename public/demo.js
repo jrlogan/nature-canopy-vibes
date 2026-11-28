@@ -71,7 +71,16 @@
       place: observer ? 'Titusville, FL' : env.liveLocationName,
       instant: date.toISOString(),
       season: ({ spring: 'Spring', summer: 'Summer', fall: 'Autumn', winter: 'Winter' })[env.season] || 'Calendar',
-      weather: ['rain', 'storm'].includes(env.currentWeather) ? 'Rain' : env.cloudCover > .5 ? 'Cloudy' : 'Clear',
+      weather: env.currentWeather === 'storm' ? 'Storm' : env.currentWeather === 'rain' ? 'Rain' : env.cloudCover > .5 ? 'Cloudy' : 'Clear',
+      cloud: env.cloudCover,
+      stars: env.starBrightness,
+      figures: env.showConstellations ? 'On' : 'Off',
+      compass: env.showCompassDirections ? 'On' : 'Off',
+      foliage: env.treeFoliageMass,
+      volume: env.soundMaster,
+      windMix: env.soundWind,
+      rainMix: env.soundRain,
+      calls: env.soundBirds,
       wind: env.windSpeed < .12 ? 'Calm' : env.windSpeed > .55 ? 'Breezy' : 'Gentle',
     });
     location.assign(url);
