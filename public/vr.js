@@ -7,7 +7,6 @@ import { createClearingAudio } from './vr-audio.js';
 import { buildLandscape, calendarSeason, choices, createWeather, createWildlife, groundHeight, leafSpray } from './vr-woodland.js';
 
 const status = document.querySelector('#status');
-const enter = document.querySelector('#enter');
 const cycle = document.querySelector('#cycle');
 const panel = document.querySelector('main');
 const timeSlider = document.querySelector('#solar-time');
@@ -27,6 +26,7 @@ try {
   startClearing();
 } catch (error) {
   status.textContent = 'The clearing could not start. Reload the page and check that WebGL 2 is available.';
+  window.clearingVR.failed();
   console.error(error);
 }
 
@@ -344,22 +344,7 @@ function startClearing() {
   renderer.xr.addEventListener('sessionend', () => {
     panel.hidden = false;
     podium.position(new THREE.Vector3(0,1.45,0),new THREE.Vector3(0,0,-1));
-    enter.disabled = false;
     resize();
-  });
-
-  enter.addEventListener('click', async () => {
-    enter.disabled = true;
-    let session;
-    try {
-      session = await navigator.xr.requestSession('immersive-vr', { requiredFeatures: ['local-floor'] });
-      await renderer.xr.setSession(session);
-    } catch (error) {
-      if (session) await session.end().catch(() => {});
-      status.textContent = 'Could not enter VR. Try again from your headset browser.';
-      enter.disabled = false;
-      console.error(error);
-    }
   });
 
   window.addEventListener('resize', resize);
@@ -367,16 +352,7 @@ function startClearing() {
   renderer.setAnimationLoop(draw);
   status.textContent = '';
 
-  if (!window.isSecureContext) {
-    status.textContent = 'Use an HTTPS link in the headset browser for immersive VR.';
-  } else if (navigator.xr) {
-    navigator.xr.isSessionSupported('immersive-vr').then(supported => {
-      enter.hidden = !supported;
-      if (supported) status.textContent = 'Look down at the wooden podium. Select a place by name, or hold the trigger and move around the brass dial. Press either grip for more controls.';
-    }).catch(() => {
-      status.textContent = 'Immersive VR is unavailable in this browser session.';
-    });
-  }
+  window.clearingVR.ready(renderer);
 }
 
 function createSky(scene) {

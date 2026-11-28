@@ -30,19 +30,29 @@
     summary { cursor: pointer; padding: 8px 0; color: #d4ebaf; }
     main.podium-view > :not(#view-podium) { display:none; }
     main.podium-view { padding:6px 9px; }
-    #enter { background: #d4ebaf; color: #142416; }
+    #vr-entry { position: fixed; top: max(12px,env(safe-area-inset-top)); left: max(12px,env(safe-area-inset-left)); right: 12px; z-index: 2; width: fit-content; max-width: calc(100vw - 24px); padding: 8px 12px; border: 1px solid #9cba8e; border-radius: 14px; background: #081713f5; }
+    #vr-entry strong { margin-right: 12px; }
+    #enter { background: #d4ebaf; color: #142416; min-height: 44px; margin: 0; font-weight: 700; }
+    #vr-status { max-width: 50ch; margin: 6px 0 2px; }
+    #vr-status:empty { display: none; }
+    #vr-status a { color: #e5f8bf; }
+    body:has(#vr-entry:not([hidden])) main { max-height: calc(100dvh - var(--entry-height, 70px) - 36px); }
     button:focus-visible, a:focus-visible, canvas:focus-visible { outline: 2px solid #fff; outline-offset: -2px; }
   </style>
   <script src="vendor/astronomy.browser.min.js" defer></script>
   <script src="stars.js" defer></script>
-  <script type="module" src="vr.js"></script>
+  <script type="module" src="vr.js?entry=2" onerror="window.clearingVR?.failed()"></script>
 </head>
 <body>
+  <header id="vr-entry" aria-label="Immersive VR">
+    <strong>The Clearing</strong>
+    <button id="enter" type="button" aria-describedby="vr-status">Enter VR</button>
+    <p id="vr-status" role="status" aria-live="polite">Checking headset support…</p>
+  </header>
   <main>
     <a href="./">Nature Canopy Vibes</a>
     <h1>The Clearing</h1>
     <p id="look">Drag or use the arrow keys to look around. On the podium, click a place name or drag around the time dial.</p>
-    <button id="enter" hidden>Enter VR</button>
     <button id="view-podium">Look at podium</button>
     <fieldset id="place"><legend>Choose a place</legend></fieldset>
     <div class="observer">
@@ -69,5 +79,6 @@
     </details>
     <p id="status" role="status">Loading the clearing…</p>
   </main>
+  <script src="vr-entry.js"></script>
 </body>
 </html>
